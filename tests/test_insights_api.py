@@ -92,3 +92,33 @@ def test_transactions_filters(ctx, engine):
         repo.set_account_hidden(c, "acc-1", True)
     assert client.get(q + "&account_id=acc-1").json()["total"] == 0
     assert client.get(q + "&offset=-1").status_code == 400
+
+
+def test_insights_endpoints_require_session(ctx):
+    client, _ = ctx
+    client.cookies.clear()
+    for path in ("net-worth",):
+        assert client.get(f"/admin/api/{path}").status_code == 401
+
+
+def test_net_worth(ctx):
+    client, deps = ctx
+    body = client.get("/admin/api/net-worth").json()
+    assert set(body) == {"currency", "other_currencies", "first_snapshot", "points"}
+    assert body["currency"] == "USD" and body["first_snapshot"] == "2026-11-29"
+    last = body["points"][-1]
+    # Checking 1200.50 minus the card's 1200.50 owed.
+    assert last == {"date": "2026-11-29", "cash_minus_debts_cents": 0,
+                    "net_worth_cents": 0, "estimated": False}
+    assert all(p["estimated"] for p in body["points"][:-1])
+    assert len(body["points"]) <= 54  # weekly beyond 6 months
+    short = client.get("/admin/api/net-worth?range=3m").json()
+    assert short["points"][0]["date"] == "2026-11-01"  # the oldest transaction
+    assert deps.gateway.calls == []
+
+
+@pytest.mark.parametrize("value", ["5y", "1Y", "all", "365"])
+def test_net_worth_rejects_bad_range(ctx, value):
+    client, _ = ctx
+    r = client.get(f"/admin/api/net-worth?range={value}")
+    assert r.status_code == 400 and " " in r.json()["error"]

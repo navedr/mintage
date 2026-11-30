@@ -1,4 +1,4 @@
-"""Read-only admin JSON for the Overview and Transactions pages. No Plaid calls."""
+"""Read-only admin JSON for the Overview, Transactions and insights pages. No Plaid calls."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from starlette.responses import JSONResponse
 
 from mintage.admin.deps import AdminDeps, api_guard, json_error
 from mintage.dashboard import build_dashboard
+from mintage.insights import networth, rows
 from mintage.store import queries
 from mintage.store import settings as store_settings
 from mintage.store.queries import TxnFilter
@@ -75,3 +76,14 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
             "account_id": r["account_id"], "account_name": r["account_name"],
             "account_mask": r["account_mask"], "institution": r["institution"],
         } for r in rows]})
+
+    @mcp.custom_route("/admin/api/net-worth", methods=["GET"])
+    async def net_worth(request: Request):
+        guard = api_guard(deps, request, mutate=False)
+        if isinstance(guard, JSONResponse):
+            return guard
+        range_key = request.query_params.get("range") or "1y"
+        if range_key not in networth.RANGES:
+            return json_error(400, "Choose a range of 3m, 1y or 2y.")
+        with deps.engine.connect() as conn:
+            return JSONResponse(rows.net_worth(conn, deps.clock().date(), range_key))

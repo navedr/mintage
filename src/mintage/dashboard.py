@@ -34,7 +34,7 @@ def _by_currency(rows: list[dict]) -> dict:
     return {r["currency"] or "USD": r for r in rows}
 
 
-def _main_currency(currencies: list[str | None]) -> tuple[str, list[str]]:
+def main_currency(currencies: list[str | None]) -> tuple[str, list[str]]:
     counts = Counter(c or "USD" for c in currencies)
     if not counts:
         return "USD", []
@@ -90,7 +90,7 @@ def _currency_sections(conn: Connection, start: date, end: date,
 
 def _balances(conn: Connection) -> dict:
     accts = [r for r in queries.visible_accounts(conn) if r["balance_current_cents"] is not None]
-    main, others = _main_currency([r["currency"] for r in accts])
+    main, others = main_currency([r["currency"] for r in accts])
     accts = [r for r in accts if (r["currency"] or "USD") == main]
     groups: dict[str, list] = defaultdict(list)
     for r in accts:
@@ -118,7 +118,7 @@ def _balances(conn: Connection) -> dict:
 
 def _portfolio(conn: Connection) -> dict:
     rows = [r for r in queries.holding_rows(conn) if r["value_cents"] is not None]
-    main, others = _main_currency([r["currency"] for r in rows])
+    main, others = main_currency([r["currency"] for r in rows])
     rows = [r for r in rows if (r["currency"] or "USD") == main]
     by_sec: dict[str, dict] = {}
     by_type: Counter = Counter()

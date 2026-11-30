@@ -13,6 +13,7 @@ from mcp.types import ToolAnnotations
 from sqlalchemy import Connection, Engine
 
 from mintage.clock import parse_iso, utcnow
+from mintage.insights import networth, rows
 from mintage.money import format_cents, format_signed, parse_amount, to_decimal_str
 from mintage.store import queries
 from mintage.store import settings as store_settings
@@ -290,6 +291,29 @@ def investment_activity_impl(conn: Connection, now: datetime, *, start_date=None
     }
 
 
+def net_worth_history_impl(conn: Connection, now: datetime, *, range_key: str = "1y") -> dict:
+    if range_key not in networth.RANGES:
+        raise ToolInputError("range must be 3m, 1y or 2y")
+    nw = rows.net_worth(conn, now.date(), range_key)
+    return {
+        "range": range_key,
+        "currency": nw["currency"],
+        "other_currencies": nw["other_currencies"],
+        "first_snapshot": nw["first_snapshot"],
+        "amounts_are": ("end-of-day balances: cash minus debts (bank balances minus card and loan"
+                        " balances), and net worth (also including investments); negative means"
+                        " more is owed than held"),
+        "estimate_note": ("Points with estimated=true come before the first balance snapshot and"
+                          " are reconstructed backwards from transactions; net_worth is null there"
+                          " because investments have no history before the first snapshot."),
+        "points": [{"date": p["date"],
+                    "cash_minus_debts": format_cents(p["cash_minus_debts_cents"]),
+                    "net_worth": _cents(p["net_worth_cents"]), "estimated": p["estimated"]}
+                   for p in nw["points"]],
+        **_envelope(conn, now),
+    }
+
+
 RO = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
                      openWorldHint=False)
 
@@ -369,3 +393,11 @@ def register_tools(mcp: FastMCP, engine: Engine,
                             offset: int = 0) -> dict:
         return run(investment_activity_impl, start_date=start_date, end_date=end_date,
                    account_ids=account_ids, type=type, ticker=ticker, limit=limit, offset=offset)
+
+    @mcp.tool(annotations=RO, description=(
+        "Net worth over time: daily (weekly beyond 6 months) cash minus debts and net worth"
+        " including investments, for range 3m, 1y or 2y, in the main currency. Before the first"
+        " balance snapshot, cash and debts are estimated from transactions (estimated=true) and"
+        " net worth is null." + NOTES))
+    def net_worth_history(range: Literal["3m", "1y", "2y"] = "1y") -> dict:
+        return run(net_worth_history_impl, range_key=range)
