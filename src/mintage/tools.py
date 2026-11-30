@@ -314,7 +314,8 @@ def net_worth_history_impl(conn: Connection, now: datetime, *, range_key: str = 
     }
 
 
-CADENCE_LABELS = {"weekly": "weekly", "biweekly": "every 2 weeks", "monthly": "monthly",
+CADENCE_LABELS = {"weekly": "weekly", "biweekly": "every 2 weeks",
+                  "twice_monthly": "twice a month", "monthly": "monthly",
                   "quarterly": "quarterly", "yearly": "yearly"}
 
 
@@ -343,9 +344,9 @@ def recurring_charges_impl(conn: Connection, now: datetime, *, include_income: b
         "monthly_total": format_signed(-summary["monthly_out_cents"]),
         "amounts_are": ("signed like transactions (charges negative, income positive);"
                         " monthly_equivalent converts each cadence to a monthly amount;"
-                        " price_change is how much the latest charge moved from the one before"
-                        " (positive = costs more)"),
-        "detection": ("Last 13 months of posted transactions by merchant: at least 3"
+                        " price_change is how much the latest amount moved from the one before"
+                        " (positive = larger amount)"),
+        "detection": ("Last 25 months of posted transactions by merchant: at least 3"
                       " occurrences at a regular cadence with amounts within 20% of typical."),
         "charges": [_recurring_item(it) for it in summary["out"]],
     }
@@ -380,6 +381,7 @@ def unusual_activity_impl(conn: Connection, now: datetime, *,
 
 
 PERF_DEFAULT_DAYS = 365
+PERF_MAX_RANGE = timedelta(days=366 * 5)  # same as the admin API's period limit
 # monthly field -> sign in the money-in-positive convention, as seen from the investment account
 PERF_FIELDS = {"dividends": 1, "interest": 1, "fees": -1, "deposits": 1, "withdrawals": -1}
 
@@ -398,6 +400,8 @@ def investment_performance_impl(conn: Connection, now: datetime, *, start_date=N
     start = _date(start_date, "start_date") or end - timedelta(days=PERF_DEFAULT_DAYS)
     if start > end:
         raise ToolInputError("start_date must be on or before end_date")
+    if end - start > PERF_MAX_RANGE:
+        raise ToolInputError("choose a period of at most 5 years")
     p = rows.investment_performance(conn, start, end)
     return {
         "period": {"start": start.isoformat(), "end": end.isoformat()},
@@ -523,10 +527,12 @@ def register_tools(mcp: FastMCP, engine: Engine,
         return run(net_worth_history_impl, range_key=range)
 
     @mcp.tool(annotations=RO, description=(
-        "Recurring charges and subscriptions detected from the last 13 months of transactions"
+        "Recurring charges and subscriptions detected from the last 25 months of transactions"
         " (merchant, cadence, typical and monthly-equivalent amount, next expected date, price"
-        " changes), main currency only. include_income adds recurring money in (paychecks,"
-        " interest); include_stopped adds ones that seem to have stopped." + NOTES))
+        " changes), main currency only. cadence: weekly, every 2 weeks, twice a month (e.g. the"
+        " 15th and the last day), monthly, quarterly or yearly. include_income adds recurring"
+        " money in (paychecks, interest); include_stopped adds ones that seem to have"
+        " stopped." + NOTES))
     def recurring_charges(include_income: bool = False, include_stopped: bool = False) -> dict:
         return run(recurring_charges_impl, include_income=include_income,
                    include_stopped=include_stopped)

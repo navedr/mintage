@@ -15,31 +15,41 @@ def test_usual_window_is_the_six_full_months_before_the_start():
     assert sp.usual_window(date(2026, 2, 10)) == (date(2025, 8, 1), date(2026, 1, 31))
 
 
-def test_period_months_counts_partial_months_by_days():
-    assert sp.period_months(date(2026, 9, 1), date(2026, 11, 30)) == 3
-    assert sp.period_months(date(2026, 9, 16), date(2026, 11, 15)) == 2
-    assert sp.period_months(date(2026, 2, 1), date(2026, 2, 14)) == 0.5
+def test_full_months_inside_the_period():
+    assert sp.full_months(date(2026, 9, 1), date(2026, 11, 30)) == (
+        date(2026, 9, 1), date(2026, 11, 30), 3)
+    # A trailing partial month (end = today) and a leading partial month are left out.
+    assert sp.full_months(date(2026, 8, 15), date(2026, 11, 2)) == (
+        date(2026, 9, 1), date(2026, 10, 31), 2)
+    assert sp.full_months(date(2026, 11, 1), date(2026, 11, 29)) is None  # "This month"
+    assert sp.full_months(date(2026, 2, 1), date(2026, 2, 28)) == (
+        date(2026, 2, 1), date(2026, 2, 28), 1)
 
 
 def test_categories_vs_usual():
+    full = [{"key": "FOOD", "total_cents": 36_000}, {"key": "TRAVEL", "total_cents": 4_000}]
     out = sp.category_rows(
-        [{"key": "FOOD", "total_cents": 36_000}, {"key": "TRAVEL", "total_cents": 4_000},
+        [{"key": "FOOD", "total_cents": 40_000}, {"key": "TRAVEL", "total_cents": 4_000},
          {"key": "NEW", "total_cents": 0}],
-        40_000,
-        [{"key": "FOOD", "total_cents": 60_000}, {"key": "TRAVEL", "total_cents": 9_600}],
-        date(2026, 9, 1), date(2026, 11, 30))
+        44_000, full, 3,
+        [{"key": "FOOD", "total_cents": 60_000}, {"key": "TRAVEL", "total_cents": 9_600}])
     assert out == [
-        # 12,000/month now vs 10,000/month usually
-        {"key": "FOOD", "total_cents": 36_000, "share": 0.9, "usual_monthly_cents": 10_000,
+        # 12,000/month in the full months vs 10,000/month usually
+        {"key": "FOOD", "total_cents": 40_000, "share": 0.9091, "usual_monthly_cents": 10_000,
          "vs_usual": 0.2},
         # 1,333.33/month now vs 1,600 usually
-        {"key": "TRAVEL", "total_cents": 4_000, "share": 0.1, "usual_monthly_cents": 1_600,
+        {"key": "TRAVEL", "total_cents": 4_000, "share": 0.0909, "usual_monthly_cents": 1_600,
          "vs_usual": -0.1667},
         {"key": "NEW", "total_cents": 0, "share": 0.0, "usual_monthly_cents": None,
          "vs_usual": None},
     ]
-    assert sp.category_rows([{"key": "X", "total_cents": 0}], 0, [], date(2026, 9, 1),
-                            date(2026, 9, 30))[0]["share"] == 0.0
+    assert sp.category_rows([{"key": "X", "total_cents": 0}], 0, [], 0, [])[0]["share"] == 0.0
+
+
+def test_no_complete_month_means_no_vs_usual():
+    out = sp.category_rows([{"key": "FOOD", "total_cents": 5_000}], 5_000, [], 0,
+                           [{"key": "FOOD", "total_cents": 60_000}])
+    assert out[0]["usual_monthly_cents"] is None and out[0]["vs_usual"] is None
 
 
 def test_trend_top_six_plus_everything_else():

@@ -79,7 +79,7 @@ def test_new_merchant_needs_no_earlier_transaction_in_any_direction():
 # ---- duplicates --------------------------------------------------------------
 
 def test_possible_duplicate_flags_the_later_charge():
-    base = history("Cafe", 1_250, start=60)
+    base = history("Cafe", 1_250, start=100)
     items = find(base + [txn(date(2026, 11, 12), 1_250, "Cafe", id_="first"),
                          txn(date(2026, 11, 14), 1_250, "Cafe", id_="second")], [], TODAY)
     assert [(i["key"], i["reason"]) for i in items] == [
@@ -87,7 +87,7 @@ def test_possible_duplicate_flags_the_later_charge():
 
 
 def test_duplicate_boundaries():
-    base = history("Cafe", 1_250, start=60)
+    base = history("Cafe", 1_250, start=100)
     three_days = [txn(date(2026, 11, 12), 1_250, "Cafe"), txn(date(2026, 11, 15), 1_250, "Cafe")]
     assert find(base + three_days, [], TODAY) == []
     other_amount = [txn(ago(5), 1_250, "Cafe"), txn(ago(4), 1_251, "Cafe")]
@@ -96,9 +96,38 @@ def test_duplicate_boundaries():
     assert find(base + other_account, [], TODAY) == []
 
 
+def test_one_off_double_charge_is_flagged():
+    pair = [txn(ago(6), 4_999, "Gadget Shop", id_="g1"), txn(ago(5), 4_999, "Gadget Shop",
+                                                              id_="g2")]
+    assert [i["key"] for i in find(pair, [], TODAY) if i["kind"] == "duplicate"] == [
+        "duplicate:g2"]
+
+
+def test_small_double_charge_is_not_flagged():
+    pair = [txn(ago(6), 800, "Cafe"), txn(ago(5), 800, "Cafe")]
+    assert [i for i in find(pair, [], TODAY) if i["kind"] == "duplicate"] == []
+    edge = [txn(ago(6), 1_000, "Cafe", id_="e1"), txn(ago(5), 1_000, "Cafe", id_="e2")]
+    assert [i["key"] for i in find(edge, [], TODAY)] == ["duplicate:e2"]
+
+
+def test_twice_daily_fares_are_not_flagged():
+    fares = [txn(ago(d), 275, "Metro", id_=f"f{d}{k}") for d in range(60) for k in range(2)]
+    assert find(fares, [], TODAY) == []
+
+
+def test_routine_same_amount_charges_are_not_duplicates():
+    # Lunch at the same price 3+ times in the 90 days before: routine, not a double charge.
+    routine = [txn(ago(80 - 20 * k), 1_250, "Deli") for k in range(3)]
+    pair = [txn(ago(6), 1_250, "Deli"), txn(ago(5), 1_250, "Deli")]
+    assert [i for i in find(routine + pair, [], TODAY) if i["kind"] == "duplicate"] == []
+    # Only twice before: still flagged.
+    flagged = find(routine[1:] + pair, [], TODAY)
+    assert [i["kind"] for i in flagged] == ["duplicate"]
+
+
 def test_duplicates_skip_weekly_recurring_merchants():
-    weekly = [txn(ago(7 * k), 500, "Laundry") for k in range(8)]
-    extra = txn(ago(1), 500, "Laundry")
+    weekly = [txn(ago(7 * k), 1_500, "Laundry") for k in range(8)]
+    extra = txn(ago(1), 1_500, "Laundry")
     recurring = detect(weekly + [extra], TODAY)
     assert recurring and recurring[0]["cadence"] == "weekly"
     assert find(weekly + [extra], recurring, TODAY) == []

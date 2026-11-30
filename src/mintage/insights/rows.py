@@ -99,7 +99,7 @@ def txn_rows(conn: Connection, since: date | None, merchant: str | None = None) 
 
 
 def recurring_items(conn: Connection, today: date) -> tuple[list[dict], list[dict]]:
-    """(detected items, the 13 months of transactions they came from)."""
+    """(detected items, the 25 months of transactions they came from)."""
     txns = txn_rows(conn, recurring.months_back(today, recurring.WINDOW_MONTHS))
     return recurring.detect(txns, today), txns
 
@@ -145,7 +145,13 @@ def spending_page(conn: Connection, start: date, end: date) -> dict:
     raw = _summ(conn, rules, start, end, "category")
     currency, others = spending.pick_currency(raw)
     period = _in(raw, currency)
-    usual = _in(_summ(conn, rules, *spending.usual_window(start), "category"), currency)
+    full = spending.full_months(start, end)
+    full_groups, usual_groups, n_full = [], [], 0
+    if full is not None:
+        full_start, full_end, n_full = full
+        full_groups = _in(_summ(conn, rules, full_start, full_end, "category"), currency)["groups"]
+        usual_groups = _in(_summ(conn, rules, *spending.usual_window(full_start), "category"),
+                           currency)["groups"]
 
     t_start = spending.add_months(spending.month_start(end), -(spending.TREND_MONTHS - 1))
     months = spending.month_keys(t_start, spending.TREND_MONTHS)
@@ -162,7 +168,7 @@ def spending_page(conn: Connection, start: date, end: date) -> dict:
         "currency": currency, "other_currencies": others,
         "total_cents": period["total_cents"],
         "categories": spending.category_rows(period["groups"], period["total_cents"],
-                                             usual["groups"], start, end),
+                                             full_groups, n_full, usual_groups),
         "trend": spending.trend(months, totals, series,
                                 has_rest=len(t_cats) > spending.TREND_TOP),
         "yoy": {name: {"current_cents": total(cur), "last_year_cents": total(ly)}

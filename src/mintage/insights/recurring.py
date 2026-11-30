@@ -8,13 +8,17 @@ from statistics import median
 
 from mintage.dashboard import main_currency
 
-# cadence -> (nominal days, tolerance in days)
+# cadence -> (nominal days, tolerance in days). biweekly and twice_monthly share the
+# mid-month band and are told apart in _mid_month().
 CADENCES = {
-    "weekly": (7, 2), "biweekly": (14, 3), "monthly": (30, 5), "quarterly": (91, 10),
-    "yearly": (365, 20),
+    "weekly": (7, 2), "biweekly": (14, 1), "twice_monthly": (15, 0), "monthly": (30, 5),
+    "quarterly": (91, 10), "yearly": (365, 20),
 }
-MONTHLY_FACTOR = {"weekly": 52 / 12, "biweekly": 26 / 12, "monthly": 1.0,
-                  "quarterly": 1 / 3, "yearly": 1 / 12}
+MID_MONTH = (11, 19)          # median gaps here are biweekly, twice-monthly or neither
+BIWEEKLY_GAPS = (13, 15)
+TWICE_MONTHLY_GAPS = (12, 19)
+MONTHLY_FACTOR = {"weekly": 52 / 12, "biweekly": 26 / 12, "twice_monthly": 2.0,
+                  "monthly": 1.0, "quarterly": 1 / 3, "yearly": 1 / 12}
 MIN_OCCURRENCES = 3
 MIN_GAP_FIT = 0.7
 AMOUNT_TOLERANCE = 0.2
@@ -22,7 +26,7 @@ ACTIVE_FACTOR = 1.5
 STOPPED_GRACE_DAYS = 90
 PRICE_CHANGE_PCT = 0.05
 PRICE_CHANGE_MIN_CENTS = 100
-WINDOW_MONTHS = 13
+WINDOW_MONTHS = 25
 
 
 def months_back(today: date, months: int) -> date:
@@ -34,9 +38,27 @@ def months_back(today: date, months: int) -> date:
     return date(y, m, min(today.day, (nxt - timedelta(days=1)).day))
 
 
+def _fit(gaps: list[int], lo: int, hi: int) -> float:
+    return sum(1 for g in gaps if lo <= g <= hi) / len(gaps)
+
+
+def _mid_month(gaps: list[int], mid: float) -> str | None:
+    # Every 14 days: consistently 13-15 day gaps around a 14-day median. Pay on fixed days of
+    # the month (15th and last day) also has mostly 13-16 day gaps but a 15-day median.
+    if abs(mid - 14) <= 0.5 and _fit(gaps, *BIWEEKLY_GAPS) >= MIN_GAP_FIT:
+        return "biweekly"
+    if _fit(gaps, *TWICE_MONTHLY_GAPS) >= MIN_GAP_FIT:
+        return "twice_monthly"
+    return None
+
+
 def _cadence(gaps: list[int]) -> str | None:
     mid = median(gaps)
+    if MID_MONTH[0] <= mid <= MID_MONTH[1]:
+        return _mid_month(gaps, mid)
     for name, (nominal, tol) in CADENCES.items():
+        if name in ("biweekly", "twice_monthly"):
+            continue
         if abs(mid - nominal) <= tol:
             fit = sum(1 for g in gaps if abs(g - nominal) <= tol)
             return name if fit / len(gaps) >= MIN_GAP_FIT else None
@@ -95,7 +117,7 @@ def _item(key: tuple, txns: list[dict], today: date) -> dict | None:
 
 def detect(txns: list[dict], today: date) -> list[dict]:
     """Recurring outflows and inflows among non-pending transactions (callers pass the last
-    13 months). A missing currency is treated as USD."""
+    25 months). A missing currency is treated as USD."""
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for r in txns:
         if not r["merchant"] or r["amount_cents"] == 0:

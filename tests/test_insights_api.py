@@ -348,3 +348,21 @@ def test_investments(ctx, engine):
     assert body["totals"]["deposits_cents"] == 50_000
     assert client.get("/admin/api/investments?start=x&end=2026-11-30").status_code == 400
     assert deps.gateway.calls == []
+
+
+def test_spending_vs_usual_uses_whole_months_only(ctx, engine):
+    client, _ = ctx
+    rent = cat("RENT_AND_UTILITIES", "RENT_AND_UTILITIES_RENT")
+    add_txns(engine, [plaid_txn(transaction_id=f"rent-{y}-{m}", date=date(y, m, 1),
+                                amount=2000.0, merchant_name="Landlord", **rent)
+                      for y, m in [(2026, k) for k in range(1, 12)] + [(2025, 12)]])
+
+    def rent_row(query):
+        body = client.get(f"/admin/api/spending?{query}").json()
+        return next(c for c in body["categories"] if c["key"] == "RENT_AND_UTILITIES")
+
+    # Sep 1 - Nov 2: Nov's rent is paid but only 2 days of Nov have passed.
+    row = rent_row("start=2026-09-01&end=2026-11-02")
+    assert row["usual_monthly_cents"] == 200_000 and row["vs_usual"] == 0.0
+    this_month = rent_row("start=2026-11-01&end=2026-11-29")
+    assert this_month["usual_monthly_cents"] is None and this_month["vs_usual"] is None

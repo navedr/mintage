@@ -3,7 +3,6 @@ Pure: takes summary rows (from queries.summarize), returns plain dicts."""
 
 from __future__ import annotations
 
-import calendar
 from collections import Counter
 from datetime import date, timedelta
 
@@ -33,16 +32,16 @@ def usual_window(start: date) -> tuple[date, date]:
     return add_months(first, -USUAL_MONTHS), first - timedelta(days=1)
 
 
-def period_months(start: date, end: date) -> float:
-    """Length of the period in months: whole months count 1, partial ones by their days."""
-    months, cur = 0.0, month_start(start)
-    while cur <= end:
-        days_in = calendar.monthrange(cur.year, cur.month)[1]
-        last = cur.replace(day=days_in)
-        covered = (min(end, last) - max(start, cur)).days + 1
-        months += covered / days_in
-        cur = add_months(cur, 1)
-    return round(months, 6)
+def full_months(start: date, end: date) -> tuple[date, date, int] | None:
+    """(first day, last day, count) of the complete calendar months inside [start, end];
+    None when there are none (a partial first or last month is left out)."""
+    first = start if start.day == 1 else add_months(month_start(start), 1)
+    after = add_months(month_start(end), 1)
+    last_month = after if end == after - timedelta(days=1) else month_start(end)
+    count = (last_month.year - first.year) * 12 + last_month.month - first.month
+    if count <= 0:
+        return None
+    return first, last_month - timedelta(days=1), count
 
 
 def same_day_last_year(d: date) -> date:
@@ -88,14 +87,16 @@ def pick_currency(results: list[dict]) -> tuple[str, list[str]]:
     return main, sorted(c for c in counts if c != main)
 
 
-def category_rows(groups: list[dict], total: int, usual_groups: list[dict], start: date,
-                  end: date) -> list[dict]:
-    months = period_months(start, end)
+def category_rows(groups: list[dict], total: int, full_groups: list[dict], n_full: int,
+                  usual_groups: list[dict]) -> list[dict]:
+    """`groups`/`total` cover the whole period; "vs usual" compares only its `n_full` complete
+    months (`full_groups`) with the 6 full months before them (`usual_groups`)."""
     usual = {g["key"]: g["total_cents"] / USUAL_MONTHS for g in usual_groups}
+    full = {g["key"]: g["total_cents"] for g in full_groups}
     rows = []
     for g in groups:
-        u = usual.get(g["key"], 0)
-        avg = g["total_cents"] / months if months else 0
+        u = usual.get(g["key"], 0) if n_full else 0
+        avg = full.get(g["key"], 0) / n_full if n_full else 0
         rows.append({
             "key": g["key"], "total_cents": g["total_cents"],
             "share": round(g["total_cents"] / total, 4) if total else 0.0,

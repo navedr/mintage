@@ -154,3 +154,20 @@ def test_investment_performance(engine, seeded):
     assert len(out["monthly"]) == 13
     assert nov["monthly"] == [{"month": "2026-11", "dividends": "+12.34", "interest": "0.00",
                                "fees": "-5.00", "deposits": "0.00", "withdrawals": "0.00"}]
+
+
+def test_investment_performance_rejects_long_periods(engine, seeded):
+    with engine.connect() as c:
+        with pytest.raises(tools.ToolInputError):
+            tools.investment_performance_impl(c, NOW, start_date="2021-11-01",
+                                              end_date="2026-11-29")
+        ok = tools.investment_performance_impl(c, NOW, start_date="2021-12-01",
+                                               end_date="2026-11-29")
+    assert ok["period"]["start"] == "2021-12-01"
+
+
+def test_recurring_wording(engine, seeded):
+    with engine.connect() as c:
+        out = tools.recurring_charges_impl(c, NOW)
+    assert "positive = larger amount" in out["amounts_are"]
+    assert "25 months" in out["detection"]

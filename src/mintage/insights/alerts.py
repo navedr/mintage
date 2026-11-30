@@ -18,6 +18,9 @@ LARGE_MIN_CENTS = 2_000
 LARGE_LOOKBACK_MONTHS = 12
 NEW_MERCHANT_MIN_CENTS = 5_000
 DUPLICATE_DAYS = 2
+DUPLICATE_MIN_CENTS = 1_000
+ROUTINE_DAYS = 90
+ROUTINE_MIN_COUNT = 3
 
 
 def money(cents: int, currency: str | None) -> str:
@@ -40,7 +43,7 @@ def _item(kind: str, r: dict, reason: str, amount_cents: int | None = None) -> d
 
 def find(txns: list[dict], recurring_items: list[dict], today: date) -> list[dict]:
     """Alerts for non-pending outflows in the last 30 days (today included). `txns` are the
-    last 13 months of non-pending transactions; `recurring_items` come from recurring.detect."""
+    last 25 months of non-pending transactions; `recurring_items` come from recurring.detect."""
     window_start = today - timedelta(days=WINDOW_DAYS - 1)
     order = sorted((r for r in txns if r["merchant"]), key=lambda r: (r["date"], r["id"]))
     first_seen: dict[str, dict] = {}
@@ -68,12 +71,18 @@ def find(txns: list[dict], recurring_items: list[dict], today: date) -> list[dic
                                        f"{amount / usual:.1f}× your usual at {merchant}"))
             if first_seen[merchant] is r and amount >= NEW_MERCHANT_MIN_CENTS:
                 items.append(_item("new_merchant", r, "First charge from this merchant"))
-            if merchant not in weekly:
-                twin = next((p for p in reversed(rows[:idx])
-                             if p["amount_cents"] == amount
-                             and p["account_id"] == r["account_id"]
-                             and (r["date"] - p["date"]).days <= DUPLICATE_DAYS), None)
-                if twin is not None:
+            if merchant not in weekly and amount >= DUPLICATE_MIN_CENTS:
+                same = [p for p in rows[:idx]
+                        if p["amount_cents"] == amount and p["account_id"] == r["account_id"]]
+                twin = next((p for p in reversed(same)
+                             if (r["date"] - p["date"]).days <= DUPLICATE_DAYS), None)
+                # Routine: the same charge 3+ times in the 90 days before the pair (fares,
+                # the usual lunch) is not a double charge.
+                routine = twin is not None and sum(
+                    1 for p in same
+                    if twin["date"] - timedelta(days=ROUTINE_DAYS) <= p["date"] < twin["date"]
+                ) >= ROUTINE_MIN_COUNT
+                if twin is not None and not routine:
                     items.append(_item("duplicate", r,
                                        f"Same amount as a charge on {_short_date(twin['date'])}"))
 

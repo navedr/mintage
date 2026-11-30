@@ -145,3 +145,33 @@ def test_summarize_keeps_the_main_currency_and_splits_lists():
     assert out["monthly_out_cents"] == 4000
     assert [i["merchant"] for i in out["income"]] == ["Payroll"]
     assert [i["merchant"] for i in out["stopped"]] == ["Old"]
+
+
+def test_pay_on_the_15th_and_last_day_is_twice_monthly():
+    import calendar
+    days = []
+    for m in range(1, 12):
+        days += [date(2026, m, 15), date(2026, m, calendar.monthrange(2026, m)[1])]
+    days = [d for d in days if d <= TODAY]
+    item = only(detect([txn(d, -300_000, merchant="Payroll") for d in days], TODAY))
+    assert item["cadence"] == "twice_monthly" and item["direction"] == "in"
+    assert item["monthly_cents"] == 600_000
+    assert item["next_date"] == (days[-1] + timedelta(days=15)).isoformat()
+
+
+def test_every_fourteen_days_is_biweekly():
+    item = only(detect(series(TODAY, [14, 14, 13, 15, 14, 14, 14], -300_000), TODAY))
+    assert item["cadence"] == "biweekly"
+    assert item["monthly_cents"] == round(300_000 * 26 / 12)
+
+
+def test_scattered_mid_month_gaps_are_not_recurring():
+    assert detect(series(TODAY, [11, 17, 11, 17, 25, 11], 1000), TODAY) == []
+
+
+def test_yearly_needs_the_25_month_window():
+    from mintage.insights.recurring import WINDOW_MONTHS, months_back
+    assert WINDOW_MONTHS == 25
+    yearly = series(date(2026, 11, 1), [365, 365], 9_900, merchant="Domain")
+    assert all(r["date"] >= months_back(TODAY, WINDOW_MONTHS) for r in yearly)
+    assert only(detect(yearly, TODAY))["cadence"] == "yearly"
