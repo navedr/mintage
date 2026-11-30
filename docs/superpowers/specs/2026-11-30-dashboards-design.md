@@ -20,7 +20,7 @@ into transactions, saved/custom dashboards, exports.
 - One period picker for the whole page: **This month · Last 3 months · Last 12 months · Year to date**
   (default: Last 3 months). Ranges are computed in the browser and sent as `start`/`end` dates.
 - Pending transactions are excluded everywhere (same as the `spending_summary` tool default).
-- Every amount uses the spending rules from Settings, exactly like the MCP tools, so the dashboard and
+- Every spending and income amount (except panel 3) uses the spending rules from Settings, exactly like the MCP tools, so the dashboard and
   Claude always agree.
 
 ## Panels
@@ -30,8 +30,9 @@ into transactions, saved/custom dashboards, exports.
    otherwise be a single bar).
 2. **Spending breakdown**: horizontal ranked bars of spending by category (top 8 + "Everything else"),
    next to a list of the top 10 merchants with amount and transaction count.
-3. **Transactions by account**: for each account, money out and money in for the period, with the
-   transaction count; accounts with no activity in the period are hidden.
+3. **Transactions by account**: for each account, all money out and money in for the period (raw
+   amounts, transfers and card payments included, so it matches the bank's own view; spending rules
+   do not apply here) with the transaction count; accounts with no activity in the period are hidden.
 4. **Balances now**: assets (depository + investment) vs liabilities (credit + loan), grouped by
    account type and then bank, plus a single net-worth figure. Shows each bank's "as of" time.
 5. **Portfolio**: total value, top 10 holdings by value (+ "Everything else"), and a split by security
@@ -98,8 +99,9 @@ Response (amounts are integer cents, money out positive within "out" fields):
 }
 ```
 
-Balances and portfolio are point-in-time and ignore the period. Their totals are per currency
-internally; v1 reports the main currency and notes any others the same way.
+Balances and portfolio are point-in-time and ignore the period. Each reports only its main currency
+(the currency most of its accounts or holdings use) and lists any others in `other_currencies` so the
+page can add the same one-line note.
 
 ## Balance snapshots (recording only)
 
@@ -108,7 +110,8 @@ internally; v1 reports the main currency and notes any others the same way.
   tables and works on SQLite and Postgres through `dialect.upsert`.
 - After every successful `/accounts/get` during sync, upsert one row per account for today's date (UTC);
   a later sync the same day overwrites that day's row.
-- Removing a bank deletes its snapshots along with its accounts.
+- Removing a bank keeps its snapshots, exactly as its accounts and transactions are kept (a removed
+  bank is marked, not deleted); like them, they are never shown.
 - Nothing reads it yet; it exists so a future chart has history.
 
 ## Front end
