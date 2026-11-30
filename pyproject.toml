@@ -37,7 +37,7 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = ["sandbox: calls the real Plaid Sandbox; needs PLAID_SANDBOX_CLIENT_ID/PLAID_SANDBOX_SECRET"]
-addopts = "-m 'not sandbox'"
+addopts = "-m 'not sandbox' --tb=short"
 
 [tool.ruff]
 line-length = 100
