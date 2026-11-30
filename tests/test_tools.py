@@ -79,7 +79,7 @@ def test_spending_summary_uses_saved_rules(engine, seeded):
                    "groups": [{"key": "FOOD_AND_DRINK", "total": "42.10", "count": 1}]}
     assert out["amounts_are"] == "positive amounts of spending"
     assert out["rules_applied"]["net_refunds"] is False
-    assert out["rules_applied"]["configure_at"] == "/admin/settings"
+    assert out["rules_applied"]["configure_at"] == "/admin/settings/rules"
     assert income["currencies"][0]["total"] == "2500.00"
     assert income["amounts_are"] == "positive amounts of money in"
 

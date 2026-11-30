@@ -145,7 +145,7 @@ export function TransactionsPage() {
   if (overview.data.accounts.length === 0) {
     body = (
       <p className="border-t py-6 text-muted-ink">
-        No accounts yet. <Link to="/" className="text-treasury underline underline-offset-4">Add a bank</Link>{" "}
+        No accounts yet. <Link to="/settings/banks" className="text-treasury underline underline-offset-4">Add a bank</Link>{" "}
         and its transactions appear here after the first sync.
       </p>
     );

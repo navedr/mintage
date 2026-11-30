@@ -326,8 +326,8 @@ def register_tools(mcp: FastMCP, engine: Engine,
         "Total spending (or income with direction='in') over a period, grouped by category,"
         " merchant, month or account, per currency. What counts as spending or income follows"
         " the owner's rules (categories, refund netting, description rules) configured at"
-        " /admin/settings and echoed in `rules_applied`; ignore_spending_rules=true counts every"
-        " transaction in that direction. Totals here are positive amounts." + NOTES))
+        " /admin/settings/rules and echoed in `rules_applied`; ignore_spending_rules=true counts"
+        " every transaction in that direction. Totals here are positive amounts." + NOTES))
     def spending_summary(start_date: str | None = None, end_date: str | None = None,
                          group_by: Literal["category", "merchant", "month", "account"] = "category",
                          direction: Literal["out", "in"] = "out",

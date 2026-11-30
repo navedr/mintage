@@ -56,7 +56,7 @@ Open `BASE_URL/admin` (visiting the bare host `BASE_URL/` redirects there), sign
 
 **Sign convention.** Transaction amounts are signed from your point of view: money coming in is positive (`+120.00`), money going out is negative (`-45.30`). Totals in `spending_summary` and holdings values are reported as positive amounts.
 
-**Spending rules.** What counts as spending or income is configured in the admin UI on the Spending rules page (`/admin/settings`), not hardcoded: which categories count as spending or income, whether refunds are netted against spending, and description phrases that are never or always counted. The rules in effect are echoed back in each summary as `rules_applied`, and a caller can pass `ignore_spending_rules=true` to count every transaction in the chosen direction.
+**Spending rules.** What counts as spending or income is configured in the admin UI on the Spending rules page (`/admin/settings/rules`), not hardcoded: which categories count as spending or income, whether refunds are netted against spending, and description phrases that are never or always counted. The rules in effect are echoed back in each summary as `rules_applied`, and a caller can pass `ignore_spending_rules=true` to count every transaction in the chosen direction.
 
 ## Operations
 

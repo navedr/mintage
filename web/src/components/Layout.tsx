@@ -1,28 +1,37 @@
 import type { ReactNode } from "react";
-import { ChartArea, Landmark, ListChecks, LogOut, Receipt, SlidersHorizontal, Wallet } from "lucide-react";
-import { NavLink, Outlet } from "react-router";
+import {
+  ChartArea, Landmark, ListChecks, LogOut, Receipt, Settings, SlidersHorizontal, Wallet,
+} from "lucide-react";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-const links = [
-  { to: "/", label: "Banks", short: "Banks", icon: Landmark, end: true },
-  { to: "/accounts", label: "Accounts", short: "Accounts", icon: Wallet },
-  { to: "/history", label: "Sync history", short: "History", icon: ListChecks },
-  { to: "/settings", label: "Spending rules", short: "Rules", icon: SlidersHorizontal },
+export const SETTINGS_LINKS = [
+  { to: "/settings/banks", label: "Banks", icon: Landmark },
+  { to: "/settings/accounts", label: "Accounts", icon: Wallet },
+  { to: "/settings/history", label: "Sync history", icon: ListChecks },
+  { to: "/settings/rules", label: "Spending rules", icon: SlidersHorizontal },
 ];
 
+const active = "bg-treasury/10 font-semibold text-treasury";
+const idle = "text-muted-ink hover:bg-accent hover:text-ink";
+
 /*
- * Phone: a two-row top bar. Row one is the wordmark and Log out; row two is a six-up tab strip
- * (icon over a short label) that always fits 390px, Dashboards included as a muted, inert tab.
- * Desktop (md+): a left sidebar with full labels and Log out pinned to the bottom.
+ * Phone: a two-row top bar. Row one is the wordmark and Log out; row two is a three-up tab strip
+ * (Overview, Transactions, Settings); the settings pages add their own sub-menu (SettingsLayout).
+ * Desktop (md+): a left sidebar with Overview and Transactions, then the four settings pages under a
+ * plain "Settings" heading, and Log out pinned to the bottom.
  */
-const tab = cn(
+const phoneTab = cn(
   "flex min-w-0 flex-col items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[0.72rem] leading-none",
-  "md:flex-row md:justify-start md:gap-2.5 md:px-3 md:py-2 md:text-[0.95rem] md:leading-normal",
   "transition-colors",
 );
+const sideLink = "flex items-center gap-2.5 rounded-md px-3 py-2 text-[0.95rem] transition-colors";
 
 export function Layout() {
+  const { pathname } = useLocation();
+  const inSettings = pathname === "/settings" || pathname.startsWith("/settings/");
+
   async function logout() {
     await api.logout().catch(() => undefined);
     window.location.assign("/admin/login");
@@ -40,39 +49,44 @@ export function Layout() {
           </span>
         </div>
 
-        <nav aria-label="Main"
-             className="col-span-2 row-start-2 grid grid-cols-6 gap-0.5 md:flex md:flex-1 md:flex-col">
-          {links.map(({ to, label, short, icon: Icon, end }) => (
-            <NavLink key={to} to={to} end={end}
-              className={({ isActive }) => cn(
-                tab,
-                isActive
-                  ? "bg-treasury/10 font-semibold text-treasury"
-                  : "text-muted-ink hover:bg-accent hover:text-ink")}>
-              <Icon className="size-[1.15rem] md:size-4" aria-hidden />
-              <span className="truncate md:hidden">{short}</span>
-              <span className="max-md:hidden">{label}</span>
-            </NavLink>
-          ))}
-          <span title="Dashboards are coming in a later version"
-                className={cn(tab, "cursor-default text-muted-ink/65 md:mt-3 md:items-start")}>
-            <ChartArea className="size-[1.15rem] md:mt-1 md:size-4" aria-hidden />
-            <span className="flex flex-col items-center leading-none md:items-start md:leading-tight">
-              <span className="truncate">Dashboards</span>
-              <span className="sr-only"> (coming later)</span>
-              <span aria-hidden className="text-xs max-md:hidden">Coming later</span>
-            </span>
-          </span>
-          <NavLink to="/transactions"
-            className={({ isActive }) => cn(
-              tab,
-              isActive
-                ? "bg-treasury/10 font-semibold text-treasury"
-                : "text-muted-ink hover:bg-accent hover:text-ink")}>
-            <Receipt className="size-[1.15rem] md:size-4" aria-hidden />
-            <span className="truncate md:hidden">Activity</span>
-            <span className="max-md:hidden">Transactions</span>
+        {/* Phone: three tabs */}
+        <nav aria-label="Main" className="col-span-2 row-start-2 grid grid-cols-3 gap-0.5 md:hidden">
+          <NavLink to="/dashboard" className={({ isActive }) => cn(phoneTab, isActive ? active : idle)}>
+            <ChartArea className="size-[1.15rem]" aria-hidden />
+            <span className="truncate">Overview</span>
           </NavLink>
+          <NavLink to="/transactions" className={({ isActive }) => cn(phoneTab, isActive ? active : idle)}>
+            <Receipt className="size-[1.15rem]" aria-hidden />
+            <span className="truncate">Transactions</span>
+          </NavLink>
+          <Link to="/settings/banks" aria-current={inSettings ? "page" : undefined}
+                className={cn(phoneTab, inSettings ? active : idle)}>
+            <Settings className="size-[1.15rem]" aria-hidden />
+            <span className="truncate">Settings</span>
+          </Link>
+        </nav>
+
+        {/* Desktop: sidebar */}
+        <nav aria-label="Sidebar" className="flex-1 flex-col gap-0.5 max-md:hidden md:flex">
+          <NavLink to="/dashboard" className={({ isActive }) => cn(sideLink, isActive ? active : idle)}>
+            <ChartArea className="size-4" aria-hidden />
+            Overview
+          </NavLink>
+          <NavLink to="/transactions" className={({ isActive }) => cn(sideLink, isActive ? active : idle)}>
+            <Receipt className="size-4" aria-hidden />
+            Transactions
+          </NavLink>
+          <h2 id="nav-settings" className="mt-6 mb-1 px-3 text-sm text-muted-ink">Settings</h2>
+          <ul aria-labelledby="nav-settings" className="flex flex-col gap-0.5">
+            {SETTINGS_LINKS.map(({ to, label, icon: Icon }) => (
+              <li key={to}>
+                <NavLink to={to} className={({ isActive }) => cn(sideLink, "pl-5", isActive ? active : idle)}>
+                  <Icon className="size-4" aria-hidden />
+                  {label}
+                </NavLink>
+              </li>
+            ))}
+          </ul>
         </nav>
 
         <button type="button" onClick={logout}

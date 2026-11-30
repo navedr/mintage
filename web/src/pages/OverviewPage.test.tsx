@@ -1,0 +1,127 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as apiModule from "@/lib/api";
+import type { Dashboard, Overview } from "@/lib/types";
+import { OverviewPage } from "./OverviewPage";
+
+const overview: Overview = {
+  plaid_env: "sandbox", slots_used: 1, slots_cap: 10, runs: [],
+  items: [{ id: 1, institution: "Chase", status: "ok", error_code: null, last_success_at: null,
+            account_count: 2, logo: null, brand_color: null, investments: "yes" }],
+  accounts: [],
+};
+
+const months = Array.from({ length: 12 }, (_, i) => {
+  const m = ((11 + i) % 12) + 1;
+  const y = i === 0 ? 2025 : 2026;
+  return { month: `${y}-${String(m).padStart(2, "0")}`, out_cents: 10000 * (i + 1), in_cents: 20000 };
+});
+
+const dashboard: Dashboard = {
+  period: { start: "2026-09-01", end: "2026-11-29" },
+  currencies: [
+    {
+      currency: "USD", count: 120,
+      cash_flow: { out_cents: 421055, in_cents: 600000, net_cents: 178945, months },
+      categories: { groups: [{ key: "FOOD_AND_DRINK", total_cents: 52000, count: 14 }], other_cents: 9000 },
+      merchants: [{ key: "Trader Joe's", total_cents: 31000, count: 3 }],
+      accounts: [{ account_id: "acc-1", name: "Checking", mask: "0001", institution: "Chase",
+                   out_cents: 500000, in_cents: 600000, count: 42 }],
+    },
+    {
+      currency: "EUR", count: 2,
+      cash_flow: { out_cents: 0, in_cents: 0, net_cents: 0, months },
+      categories: { groups: [], other_cents: 0 }, merchants: [], accounts: [],
+    },
+  ],
+  balances: {
+    currency: "USD", other_currencies: [], as_of: "2026-11-29T01:00:00+00:00",
+    assets_cents: 1500000, liabilities_cents: 250000, net_worth_cents: 1250000,
+    groups: [
+      { type: "depository", kind: "asset", total_cents: 1500000,
+        accounts: [{ account_id: "acc-1", name: "Checking", mask: "0001", institution: "Chase",
+                     balance_cents: 1500000 }] },
+      { type: "credit", kind: "liability", total_cents: 250000,
+        accounts: [{ account_id: "acc-2", name: "Sapphire", mask: "4444", institution: "Chase",
+                     balance_cents: 250000 }] },
+    ],
+  },
+  portfolio: {
+    currency: "USD", other_currencies: [], as_of: "2026-11-27", value_cents: 9000000,
+    holdings: [{ security_id: "sec-vti", name: "Vanguard Total Stock Market ETF", ticker: "VTI",
+                 value_cents: 8000000 }],
+    other_cents: 1000000,
+    by_type: [{ type: "etf", value_cents: 8000000 }, { type: "mutual_fund", value_cents: 1000000 }],
+  },
+};
+
+function renderPage(ov: Overview = overview, url = "/dashboard") {
+  vi.spyOn(apiModule.api, "overview").mockResolvedValue(ov);
+  const dash = vi.spyOn(apiModule.api, "dashboard").mockResolvedValue(dashboard);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[url]}><OverviewPage /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return dash;
+}
+
+/** Figures set their cents in a nested span, so match on the element's whole text. */
+const figure = (text: string) => (_: string, el: Element | null) =>
+  el?.tagName === "DD" && el.textContent === text;
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("OverviewPage", () => {
+  it("renders every panel from the dashboard", async () => {
+    const dash = renderPage();
+    const cash = await screen.findByRole("region", { name: "Cash flow" });
+    expect(within(cash).getByText(figure("$4,210.55"))).toBeInTheDocument();
+    expect(within(cash).getByText(figure("$6,000.00"))).toBeInTheDocument();
+    expect(within(cash).getByText(figure("+$1,789.45"))).toBeInTheDocument();
+    expect(within(cash).getByRole("img", { name: /money in and out for the last 12 months/i }))
+      .toBeInTheDocument();
+    expect(dash).toHaveBeenCalledWith(expect.objectContaining({ start: expect.any(String) }));
+
+    const spending = screen.getByRole("region", { name: "Spending breakdown" });
+    expect(within(spending).getByText("Food and drink")).toBeInTheDocument();
+    expect(within(spending).getByText("Everything else")).toBeInTheDocument();
+    expect(screen.getByText("Trader Joe's")).toBeInTheDocument();
+    expect(screen.getByText("3 transactions")).toBeInTheDocument();
+
+    const byAccount = screen.getByRole("region", { name: "Transactions by account" });
+    const link = within(byAccount).getByRole("link", { name: "Checking ••0001" });
+    expect(link.getAttribute("href")).toContain("account=acc-1");
+    expect(link.getAttribute("href")).toContain("period=3m");
+
+    const balances = screen.getByRole("region", { name: "Balances now" });
+    expect(within(balances).getByText(figure("$12,500.00"))).toBeInTheDocument();
+    expect(within(balances).getByText("Credit cards")).toBeInTheDocument();
+
+    const portfolio = screen.getByRole("region", { name: "Portfolio" });
+    expect(within(portfolio).getByText("VTI")).toBeInTheDocument();
+    expect(within(portfolio).getByText("Mutual fund")).toBeInTheDocument();
+
+    expect(screen.getByText("Amounts in EUR aren't included.")).toBeInTheDocument();
+  });
+
+  it("points to Banks when no bank is linked", async () => {
+    renderPage({ ...overview, items: [] });
+    const link = await screen.findByRole("link", { name: "Link a bank" });
+    expect(link.getAttribute("href")).toMatch(/\/settings\/banks$/);
+    expect(screen.queryByRole("region", { name: "Cash flow" })).not.toBeInTheDocument();
+  });
+
+  it("asks for the period in the URL", async () => {
+    const dash = renderPage(overview, "/dashboard?period=12m");
+    await screen.findByRole("region", { name: "Cash flow" });
+    expect(screen.getByRole("radio", { name: "Last 12 months" })).toHaveAttribute("aria-checked", "true");
+    const { start } = dash.mock.calls[0][0];
+    const s = new Date(`${start}T00:00:00`);
+    const now = new Date();
+    expect((now.getFullYear() - s.getFullYear()) * 12 + now.getMonth() - s.getMonth()).toBe(11);
+  });
+});

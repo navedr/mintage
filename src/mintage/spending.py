@@ -57,7 +57,7 @@ class SpendingRules:
             "spending_overrides": dict(sorted(self.spending.items())),
             "income_overrides": dict(sorted(self.income.items())),
             "defaults": DEFAULTS_TEXT,
-            "configure_at": "/admin/settings",
+            "configure_at": "/admin/settings/rules",
         }
 
 
