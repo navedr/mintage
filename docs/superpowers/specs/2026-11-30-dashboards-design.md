@@ -13,10 +13,14 @@ into transactions, saved/custom dashboards, exports.
 
 ## Page
 
-- Route `/admin/dashboard`. The sidebar's disabled "Dashboards" slot becomes a working link labelled
-  "Overview" (it stays the first item).
-- Landing: `/admin` opens the Overview when at least one bank is linked; with no banks it opens Banks,
-  as today.
+- The Overview is the landing page: `/admin` redirects to `/admin/dashboard`. With no bank linked it
+  shows one message linking to Banks instead of empty panels.
+- Navigation (owner's direction): top level is **Overview** and **Transactions**; Banks, Accounts,
+  Sync history and Spending rules move under **Settings**, at `/admin/settings/banks`,
+  `/admin/settings/accounts`, `/admin/settings/history`, `/admin/settings/rules` (`/admin/settings`
+  redirects to Banks). Desktop sidebar: Overview, Transactions, then a "Settings" heading with the four
+  pages indented under it. Phone: three tabs (Overview, Transactions, Settings); the Settings pages
+  show a small sub-menu of the four.
 - One period picker for the whole page: **This month · Last 3 months · Last 12 months · Year to date**
   (default: Last 3 months). Ranges are computed in the browser and sent as `start`/`end` dates.
 - Pending transactions are excluded everywhere (same as the `spending_summary` tool default).
@@ -46,7 +50,7 @@ Each panel has its own empty state (e.g. "No investment accounts linked") and ne
 
 The owner's view of transactions as their bank or card website shows them.
 
-- Route `/admin/transactions`; sidebar order: Overview, Transactions, Banks, Accounts, History, Settings.
+- Route `/admin/transactions`; second item in the navigation.
 - Controls: an account picker ("All accounts", or one account grouped under its bank, e.g.
   "Chase ••1234"; hidden accounts are not offered), the same period picker as the Overview, and a search
   box (merchant or description, debounced). Filters live in the URL query (`?account=&period=&q=`) so
