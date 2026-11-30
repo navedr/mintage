@@ -4,11 +4,11 @@ Status: proposed, 2026-11-30. Builds on `2026-11-29-mintage-design.md`.
 
 ## Goal
 
-A first **Overview** dashboard in the admin UI, built only from data Mintage already stores, so the owner
+A first **Overview** dashboard and a bank-style **Transactions** page in the admin UI, built only from data Mintage already stores, so the owner
 can look at their money before connecting live banks. It also starts recording daily balance snapshots
 so a later net-worth-over-time chart has history to draw from.
 
-Non-goals for this round: net-worth-over-time chart, custom date ranges, per-panel filters, drill-down
+Non-goals for this round: running balance column, editing or re-categorising transactions, net-worth-over-time chart, custom date ranges, per-panel filters, drill-down
 into transactions, saved/custom dashboards, exports.
 
 ## Page
@@ -37,7 +37,30 @@ into transactions, saved/custom dashboards, exports.
 5. **Portfolio**: total value, top 10 holdings by value (+ "Everything else"), and a split by security
    type (equity, ETF, mutual fund, cash, …). Shows the holdings "as of" date.
 
+Account names in panels 3 and 4 link to the Transactions page filtered to that account.
+
 Each panel has its own empty state (e.g. "No investment accounts linked") and never blocks the others.
+
+## Transactions page
+
+The owner's view of transactions as their bank or card website shows them.
+
+- Route `/admin/transactions`; sidebar order: Overview, Transactions, Banks, Accounts, History, Settings.
+- Controls: an account picker ("All accounts", or one account grouped under its bank, e.g.
+  "Chase ••1234"; hidden accounts are not offered), the same period picker as the Overview, and a search
+  box (merchant or description, debounced). Filters live in the URL query (`?account=&period=&q=`) so
+  links from the Overview and the browser back button work.
+- List, newest first, 50 rows per page with "Load more": date; description (merchant name, with the
+  bank's original text under it when it differs); category; account (only when "All accounts" is
+  selected); amount, with money in and money out styled differently. Pending rows carry a "Pending" tag
+  and are included. On narrow screens each row stacks into two lines.
+- No running balance column (it could only be estimated).
+- Empty states: no banks linked; no transactions in this period; no search matches.
+
+`GET /admin/api/transactions?start&end&account_id&q&offset` reuses `queries.search_transactions`
+(the same query behind the `search_transactions` MCP tool), with `include_pending=true` and a fixed
+limit of 50. It returns the rows plus `total` for "Load more". Validation as for the dashboard
+endpoint; an unknown or hidden `account_id` returns an empty list.
 
 ## Currency
 
@@ -100,5 +123,7 @@ internally; v1 reports the main currency and notes any others the same way.
 - pytest: the dashboard endpoint (rules applied, pending excluded, 12-month window, other-currency
   grouping, empty DB, date validation, auth required) and snapshot recording (insert, same-day
   overwrite, cascade on bank removal).
-- vitest: the Overview page renders every panel from a fixture and shows empty states.
+- pytest: the transactions endpoint (account filter, search, paging, pending included, hidden
+  accounts excluded).
+- vitest: the Transactions page renders rows, pending tags and "Load more"; the Overview page renders every panel from a fixture and shows empty states.
 - Manual: the deployed Sandbox data on butler.
