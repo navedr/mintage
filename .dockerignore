@@ -1,0 +1,13 @@
+.git
+.venv
+.env
+data
+tests
+docs
+.superpowers
+web/node_modules
+web/*.tsbuildinfo
+src/mintage/web_dist
+**/__pycache__
+.pytest_cache
+.ruff_cache

@@ -1,0 +1,31 @@
+# Copy to your host as docker-compose.yml next to a .env file (see .env.example).
+# First run: create the data dir owned by the container user BEFORE `docker compose up`,
+#   mkdir -p data && sudo chown 1000:1000 data && chmod 700 data
+# otherwise Docker creates it root-owned and the app cannot write its database.
+# Data lives in ./data (bind mount). Back up ./data AND your TOKEN_ENCRYPTION_KEY.
+services:
+  mintage:
+    # Replace OWNER with the GitHub user/org that publishes the image (lowercase).
+    image: ghcr.io/OWNER/mintage:latest
+    container_name: mintage
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /app/data
+      # The app trusts X-Forwarded-* headers only from these peer IPs. With a published
+      # Docker port, requests reach the container from the bridge gateway, not 127.0.0.1,
+      # so the default would ignore the proxy headers. "*" is safe ONLY because the port
+      # below is published on 127.0.0.1: it is reachable solely from this host (your
+      # reverse proxy or tunnel), so nobody can spoof those headers. Never publish the
+      # port on 0.0.0.0 while this is set to "*".
+      FORWARDED_ALLOW_IPS: "*"
+    user: "1000:1000"
+    ports:
+      - "127.0.0.1:8095:8000"   # put a TLS reverse proxy / tunnel in front
+    volumes:
+      - ./data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true

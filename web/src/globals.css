@@ -1,0 +1,237 @@
+@import "tailwindcss";
+
+/* Dark mode is opt-in via a .dark class, never the OS setting: the app defaults to light. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Mintage — "struck from the mint".
+ * Base palette is fixed by the approved design. Muted text and hairlines are mixed from ink,
+ * never taken from a grey ramp, so every neutral on the page has the same green-black cast.
+ */
+:root {
+  --paper: #f4f7f2;
+  --ink: #14251d;
+  --treasury: #1e5c45;
+  --indigo: #2f3e80;
+  --copper: #a4582a;
+  --seal: #9f2f2a;
+  --plum: #6a3a5c;
+  --slate: #5b6770;
+
+  --chart-1: var(--treasury);
+  --chart-2: var(--indigo);
+  --chart-3: var(--copper);
+  --chart-4: var(--plum);
+  --chart-5: var(--slate);
+
+  --muted-ink: color-mix(in oklab, var(--ink) 66%, var(--paper));
+  --hairline: color-mix(in oklab, var(--ink) 13%, var(--paper));
+  --hairline-strong: color-mix(in oklab, var(--ink) 24%, var(--paper));
+  --wash: color-mix(in oklab, var(--ink) 4%, var(--paper));
+  --raised: color-mix(in oklab, white 60%, var(--paper));
+
+  /* shadcn semantic tokens, mapped onto the palette */
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --card: var(--raised);
+  --card-foreground: var(--ink);
+  --popover: var(--raised);
+  --popover-foreground: var(--ink);
+  --primary: var(--treasury);
+  --primary-foreground: var(--paper);
+  --secondary: var(--wash);
+  --secondary-foreground: var(--ink);
+  --muted: var(--wash);
+  --muted-foreground: var(--muted-ink);
+  --accent: color-mix(in oklab, var(--ink) 7%, var(--paper));
+  --accent-foreground: var(--ink);
+  --destructive: var(--seal);
+  --border: var(--hairline);
+  --input: var(--hairline-strong);
+  --ring: var(--indigo);
+  --radius: 0.5rem;
+}
+
+/* Dark set of the same tokens. Not applied automatically: the app defaults to light. */
+.dark {
+  --paper: #101a15;
+  --ink: #e3ebe5;
+  --treasury: #5fb08c;
+  --indigo: #9aa8ec;
+  --copper: #dc9563;
+  --seal: #e57b72;
+  --plum: #c08ab0;
+  --slate: #9aa6ae;
+  --raised: color-mix(in oklab, white 5%, var(--paper));
+  --primary-foreground: #0b1410;
+}
+
+@theme inline {
+  --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Gloock", ui-serif, Georgia, serif;
+
+  --color-paper: var(--paper);
+  --color-ink: var(--ink);
+  --color-treasury: var(--treasury);
+  --color-indigo: var(--indigo);
+  --color-copper: var(--copper);
+  --color-seal: var(--seal);
+  --color-muted-ink: var(--muted-ink);
+  --color-hairline: var(--hairline);
+  --color-hairline-strong: var(--hairline-strong);
+  --color-wash: var(--wash);
+  --color-raised: var(--raised);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html {
+    font-size: 15px;
+  }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--indigo);
+    outline-offset: 2px;
+  }
+  code {
+    font-size: 0.92em;
+    background: var(--wash);
+    padding: 0.05em 0.3em;
+    border-radius: 3px;
+  }
+}
+
+/* Tabular figures for numbers that line up (counts, columns, the headline). Not for prose
+ * dates or "12 added, 3 changed": Schibsted's tabular set also widens commas and colons. */
+@utility figures {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Coins ────────────────────────────────────────────────────────────────
+ * A used coin is struck: a raised rim (paper gap + ink ring) and an inset relief so the face
+ * reads as metal pressed into the page. Spent coins keep the rim but lose the face. Unused
+ * coins are only the dashed outline of a coin that has not been struck yet.
+ */
+.coin {
+  --coin-size: 2.5rem;
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--coin-size);
+  height: var(--coin-size);
+  border-radius: 9999px;
+  font-size: calc(var(--coin-size) * 0.36);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  user-select: none;
+}
+
+.coin-used,
+.coin-spent {
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 0 0 3.5px color-mix(in oklab, var(--ink) 42%, var(--paper)),
+    inset 0 1.5px 0 rgb(255 255 255 / 0.28),
+    inset 0 -2px 0 rgb(0 0 0 / 0.2);
+}
+
+.coin-used {
+  background-color: var(--treasury);
+  color: white;
+  overflow: hidden;
+}
+
+/* Logos are often wordmarks: contain them on a paper face instead of cropping to the circle. */
+.coin-used:has(> img) {
+  background-color: var(--paper);
+}
+
+.coin-used > img {
+  width: 100%;
+  height: 100%;
+  padding: 14%;
+  object-fit: contain;
+}
+
+.coin-spent {
+  background:
+    repeating-linear-gradient(
+      135deg,
+      transparent 0 3px,
+      color-mix(in oklab, var(--ink) 9%, transparent) 3px 4px
+    ),
+    color-mix(in oklab, var(--ink) 16%, var(--paper));
+}
+
+.coin-blank {
+  border: 1.5px dashed color-mix(in oklab, var(--ink) 34%, var(--paper));
+}
+
+.coin-sm {
+  --coin-size: 2.25rem;
+}
+
+/* The one orchestrated moment: coins are struck in sequence when the page loads. */
+@keyframes coin-strike {
+  0% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(0.96);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.coin-row > .coin {
+  animation: coin-strike 380ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coin-row > .coin {
+    animation: none;
+  }
+}

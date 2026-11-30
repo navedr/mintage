@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mintage"
+version = "0.1.0"
+description = "Self-hosted, read-only MCP server that gives Claude access to your bank and card transactions via Plaid."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+  "fastmcp==4.2.6",
+  "plaid-python>=47,<48",
+  "SQLAlchemy>=2.1,<2.2",
+  "cryptography>=44",
+  "PyJWT[crypto]>=2.10",
+  "httpx>=0.28",
+  "Jinja2>=3.1",
+  "uvicorn>=0.30",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8"]
+
+[project.scripts]
+mintage = "mintage.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+mintage = ["admin/templates/*.html", "web_dist/*", "web_dist/assets/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["sandbox: calls the real Plaid Sandbox; needs PLAID_SANDBOX_CLIENT_ID/PLAID_SANDBOX_SECRET"]
+addopts = "-m 'not sandbox'"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106"]

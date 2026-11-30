@@ -1,0 +1,122 @@
+from sqlalchemy import select
+
+from mintage.store import repo
+from mintage.store.schema import accounts, items, meta, transactions
+from tests.factories import plaid_account, plaid_txn, seed_item
+
+NOW = "2026-11-29T01:00:00+00:00"
+
+
+def _apply(engine, item_id, **kw):
+    args = {
+        "accounts": [plaid_account()], "added": [], "modified": [], "removed": [], "cursor": "c1",
+    }
+    args.update(kw)
+    with engine.begin() as conn:
+        repo.apply_sync(conn, item_id=item_id, now=NOW, **args)
+
+
+def test_create_and_get_item(engine, cipher):
+    item_id = seed_item(engine, cipher)
+    with engine.connect() as conn:
+        row = repo.get_item(conn, item_id)
+        assert row.institution_name == "Test Bank"
+        assert row.status == "ok"
+        assert row.cursor is None
+        assert cipher.decrypt(row.access_token_enc) == "access-sandbox-1"
+        assert repo.get_item_by_plaid_id(conn, "item-1").id == item_id
+
+
+def test_apply_sync_inserts_converts_and_saves_cursor(engine, cipher):
+    item_id = seed_item(engine, cipher)
+    _apply(engine, item_id, added=[plaid_txn()])
+    with engine.connect() as conn:
+        acct = conn.execute(select(accounts)).mappings().one()
+        assert acct["balance_current_cents"] == 120050
+        assert acct["currency"] == "USD"
+        txn = conn.execute(select(transactions)).mappings().one()
+        assert txn["amount_cents"] == 4210
+        assert txn["date"] == "2026-11-20"
+        assert txn["category_primary"] == "FOOD_AND_DRINK"
+        item = repo.get_item(conn, item_id)
+        assert item.cursor == "c1"
+        assert item.last_success_at == NOW
+
+
+def test_modified_updates_and_removed_deletes(engine, cipher):
+    item_id = seed_item(engine, cipher)
+    _apply(engine, item_id, added=[plaid_txn(), plaid_txn(transaction_id="txn-2")])
+    _apply(engine, item_id, modified=[plaid_txn(amount=50.0)],
+           removed=[{"transaction_id": "txn-2"}], cursor="c2")
+    with engine.connect() as conn:
+        rows = conn.execute(select(transactions)).mappings().all()
+        assert [(r["plaid_transaction_id"], r["amount_cents"]) for r in rows] == [("txn-1", 5000)]
+
+
+def test_hidden_flag_survives_resync(engine, cipher):
+    item_id = seed_item(engine, cipher)
+    _apply(engine, item_id)
+    with engine.begin() as conn:
+        assert repo.set_account_hidden(conn, "acc-1", True) is True
+    _apply(engine, item_id, cursor="c2")
+    with engine.connect() as conn:
+        assert conn.execute(select(accounts.c.hidden)).scalar_one() is True
+
+
+def test_sync_success_clears_error_status(engine, cipher):
+    item_id = seed_item(engine, cipher)
+    with engine.begin() as conn:
+        repo.set_item_status(conn, item_id, "login_required", "ITEM_LOGIN_REQUIRED")
+    _apply(engine, item_id)
+    with engine.connect() as conn:
+        row = repo.get_item(conn, item_id)
+        assert (row.status, row.error_code) == ("ok", None)
+
+
+def test_trial_counter_is_monotonic(engine, cipher):
+    with engine.begin() as conn:
+        assert repo.get_trial_items(conn) == 0
+        assert repo.increment_trial_items(conn) == 1
+        assert repo.increment_trial_items(conn) == 2
+    item_id = seed_item(engine, cipher)
+    with engine.begin() as conn:
+        repo.mark_item_removed(conn, item_id, NOW)
+        assert repo.get_trial_items(conn) == 2
+        version = conn.execute(
+            select(meta.c.value).where(meta.c.key == "schema_version")
+        ).scalar_one()
+        assert version == "1"
+
+
+def test_mark_removed_hides_item_and_drops_token(engine, cipher):
+    item_id = seed_item(engine, cipher)
+    with engine.begin() as conn:
+        repo.mark_item_removed(conn, item_id, NOW)
+    with engine.connect() as conn:
+        assert repo.list_items(conn) == []
+        assert len(repo.list_items(conn, include_removed=True)) == 1
+        assert conn.execute(select(items.c.access_token_enc)).scalar_one() == ""
+
+
+def test_sync_runs_recorded(engine, cipher):
+    item_id = seed_item(engine, cipher)
+    with engine.begin() as conn:
+        repo.record_sync_run(conn, item_id=item_id, trigger="manual", started_at=NOW,
+                             finished_at=NOW, added=3)
+    with engine.connect() as conn:
+        run = repo.recent_sync_runs(conn)[0]
+        assert (run["trigger"], run["added"], run["institution_name"]) == ("manual", 3, "Test Bank")
+
+
+def test_sync_success_keeps_pending_expiration_until_repaired(engine, cipher):
+    item_id = seed_item(engine, cipher)
+    with engine.begin() as conn:
+        repo.set_item_status(conn, item_id, "pending_expiration", None)
+    _apply(engine, item_id)
+    with engine.connect() as conn:
+        assert repo.get_item(conn, item_id).status == "pending_expiration"
+    with engine.begin() as conn:
+        repo.set_item_status(conn, item_id, "ok", None)
+    _apply(engine, item_id, cursor="c2")
+    with engine.connect() as conn:
+        assert repo.get_item(conn, item_id).status == "ok"

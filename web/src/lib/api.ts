@@ -1,0 +1,117 @@
+import type {
+  LinkTokenRequest, Overview, SettingsPayload, SettingsUpdate,
+} from "./types";
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string) {
+    super(code);
+  }
+}
+
+let csrf: string | null = null;
+
+/** Test hook: forget the cached CSRF token. */
+export function resetCsrfForTests() {
+  csrf = null;
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const resp = await fetch(path, { credentials: "same-origin", ...init });
+  if (resp.status === 401) {
+    csrf = null;
+    window.location.assign("/admin/login");
+    throw new ApiError(401, "unauthenticated");
+  }
+  const body = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new ApiError(resp.status, typeof body.error === "string" ? body.error : `http_${resp.status}`);
+  }
+  return body as T;
+}
+
+async function token(): Promise<string> {
+  if (!csrf) {
+    csrf = (await request<{ csrf: string }>("/admin/api/session")).csrf;
+  }
+  return csrf;
+}
+
+async function mutate<T>(path: string, method: "POST" | "PUT", body?: unknown): Promise<T> {
+  return request<T>(path, {
+    method,
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": await token() },
+    body: JSON.stringify(body ?? {}),
+  });
+}
+
+export const api = {
+  overview: () => request<Overview>("/admin/api/overview"),
+  settings: () => request<SettingsPayload>("/admin/api/settings"),
+  linkToken: (req: LinkTokenRequest) =>
+    mutate<{ link_token: string }>("/admin/api/link-token", "POST", req),
+  exchange: (public_token: string, institution_id: string | null, institution_name: string) =>
+    mutate<{ ok: true; item_id: number }>("/admin/api/exchange", "POST",
+      { public_token, institution_id, institution_name }),
+  repaired: (itemId: number) => mutate<{ ok: true }>(`/admin/api/items/${itemId}/repaired`, "POST"),
+  syncItem: (itemId: number) => mutate<{ ok: true }>(`/admin/api/items/${itemId}/sync`, "POST"),
+  removeItem: (itemId: number, confirm_name: string) =>
+    mutate<{ ok: true }>(`/admin/api/items/${itemId}/remove`, "POST", { confirm_name }),
+  setHidden: (accountId: string, hidden: boolean) =>
+    mutate<{ ok: true }>(`/admin/api/accounts/${encodeURIComponent(accountId)}/hidden`, "POST",
+      { hidden }),
+  saveSettings: (update: SettingsUpdate) =>
+    mutate<SettingsPayload>("/admin/api/settings", "PUT", update),
+  resetSettings: () => mutate<SettingsPayload>("/admin/api/settings/reset", "POST"),
+  logout: () => mutate<{ ok: true }>("/admin/api/logout", "POST"),
+};
+
+const PLAID_FALLBACK = "Something went wrong at Plaid. Try again in a minute.";
+
+export const ERROR_TEXT: Record<string, string> = {
+  item_cap_reached: "All Plaid connections are used. Use Fix connection on an existing bank instead.",
+  name_mismatch: "The name you typed didn't match. Nothing was removed.",
+  forbidden: "Your session changed. Reload the page and try again.",
+  unauthenticated: "You're signed out. Sign in again to continue.",
+  unknown_item: "That bank is no longer linked. Reload the page to see the current list.",
+  unknown_account: "That account no longer exists. Reload the page to see the current list.",
+  bad_mode: "Mintage sent Plaid an unexpected request. Reload the page and try again.",
+  bad_hidden: "Mintage sent an unexpected request. Reload the page and try again.",
+  missing_public_token: "Plaid didn't return a bank connection. Try linking the bank again.",
+};
+
+/** Plaid error codes the owner can act on; everything else gets the generic Plaid sentence. */
+export const PLAID_ERROR_TEXT: Record<string, string> = {
+  INVALID_LINK_TOKEN: "The Plaid window expired. Click the button again to start over.",
+  RATE_LIMIT_EXCEEDED: "Plaid is limiting requests right now. Try again in a minute.",
+  INSTITUTION_DOWN: "The bank isn't responding to Plaid right now. Try again later.",
+  INSTITUTION_NOT_RESPONDING: "The bank isn't responding to Plaid right now. Try again later.",
+  INSTITUTION_NOT_AVAILABLE: "Plaid can't reach this bank right now. Try again later.",
+  ITEM_LOGIN_REQUIRED: "The bank needs you to sign in again. Use Fix connection.",
+  INVALID_CREDENTIALS: "The bank didn't accept those details. Try again in the Plaid window.",
+  ITEM_LOCKED: "The bank locked the account after too many attempts. Unlock it with the bank, then try again.",
+};
+
+const PLAID_CODE = /^[A-Z][A-Z0-9_]+$/;
+
+export function errorText(err: unknown): string {
+  if (err instanceof ApiError) {
+    if (ERROR_TEXT[err.code]) return ERROR_TEXT[err.code];
+    if (PLAID_ERROR_TEXT[err.code]) return PLAID_ERROR_TEXT[err.code];
+    if (err.status === 502 || PLAID_CODE.test(err.code)) return PLAID_FALLBACK;
+    // Validation failures (400) carry a readable sentence from the server.
+    if (err.status === 400 && err.code.includes(" ")) return err.code;
+    return `Mintage couldn't finish that (error ${err.status}). Reload the page and try again.`;
+  }
+  if (err instanceof TypeError) return "Couldn't reach Mintage. Check your connection and try again.";
+  return "Something went wrong. Reload the page and try again.";
+}
+
+/** Text for an error Plaid Link reports when its window closes. */
+export function plaidExitText(err: { display_message?: string | null; error_code: string }): string {
+  return err.display_message || PLAID_ERROR_TEXT[err.error_code] || PLAID_FALLBACK;
+}
+
+/** True when the server rejected input the owner can fix (shown with a "fix and retry" hint). */
+export function isValidationError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 400 && err.code.includes(" ");
+}

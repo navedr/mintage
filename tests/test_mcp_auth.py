@@ -1,0 +1,95 @@
+import base64
+import hashlib
+
+import pytest
+from fastmcp import FastMCP
+from fastmcp.server.auth.auth import AccessToken
+from fastmcp.server.auth.providers.github import GitHubTokenVerifier
+from starlette.testclient import TestClient
+
+from mintage.mcp_auth import ALLOWED_CLIENT_REDIRECTS, AllowedUserVerifier, build_auth
+
+
+def _token(sub: str) -> AccessToken:
+    return AccessToken(token="gho_x", client_id=sub, scopes=["user"], expires_at=None,
+                       subject=sub, claims={"sub": sub, "login": "someone"})
+
+
+@pytest.mark.parametrize(("sub", "allowed"), [("12345", True), ("1", False)])
+async def test_verifier_only_accepts_allowed_user(monkeypatch, sub, allowed):
+    async def fake_parent(self, token):
+        return _token(sub)
+
+    monkeypatch.setattr(GitHubTokenVerifier, "verify_token", fake_parent)
+    v = AllowedUserVerifier(allowed_user_id=12345)
+    result = await v.verify_token("gho_x")
+    assert (result is not None) is allowed
+
+
+async def test_verifier_passes_through_invalid(monkeypatch):
+    async def fake_parent(self, token):
+        return None
+
+    monkeypatch.setattr(GitHubTokenVerifier, "verify_token", fake_parent)
+    assert await AllowedUserVerifier(allowed_user_id=12345).verify_token("bad") is None
+
+
+def test_redirect_allowlist_is_exact():
+    assert ALLOWED_CLIENT_REDIRECTS == [
+        "https://claude.ai/api/mcp/auth_callback",
+        "https://claude.com/api/mcp/auth_callback",
+        "http://localhost:*",
+        "http://127.0.0.1:*",
+    ]
+
+
+@pytest.fixture
+def client(settings):
+    mcp = FastMCP("t", auth=build_auth(settings)[0])
+    app = mcp.http_app(path="/mcp")
+    with TestClient(app, base_url="https://testserver") as c:
+        yield c
+
+
+def _register(client, redirect):
+    return client.post("/register", json={
+        "redirect_uris": [redirect], "client_name": "probe",
+        "token_endpoint_auth_method": "none",
+        "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
+    })
+
+
+def test_claude_callback_can_register(client):
+    assert _register(client, "https://claude.ai/api/mcp/auth_callback").status_code == 201
+
+
+def test_foreign_redirect_never_receives_a_code(client):
+    """Either registration is refused, or /authorize refuses to redirect to the foreign URI."""
+    reg = _register(client, "https://evil.example/cb")
+    if reg.status_code >= 400:
+        return
+    verifier = "v" * 64
+    digest = hashlib.sha256(verifier.encode()).digest()
+    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+    resp = client.get("/authorize", params={
+        "response_type": "code", "client_id": reg.json()["client_id"],
+        "redirect_uri": "https://evil.example/cb", "state": "s",
+        "code_challenge": challenge, "code_challenge_method": "S256",
+    }, follow_redirects=False)
+    assert not resp.headers.get("location", "").startswith("https://evil.example")
+
+
+def test_mcp_requires_bearer(client):
+    resp = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert resp.status_code == 401
+    assert "resource_metadata" in resp.headers.get("www-authenticate", "")
+
+
+def test_metadata_advertises_our_issuer(client):
+    meta = client.get("/.well-known/oauth-authorization-server").json()
+    assert meta["issuer"].rstrip("/") == "https://testserver"
+
+
+def test_oauth_state_persists_under_data_dir(settings, client):
+    _register(client, "https://claude.ai/api/mcp/auth_callback")
+    assert any((settings.data_dir / "oauth").rglob("*"))
