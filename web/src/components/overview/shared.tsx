@@ -36,11 +36,21 @@ export function CurrencyNote({ others, className }: { others: string[]; classNam
 export function Figure({ text, className }: { text: string; className?: string }) {
   const dot = text.lastIndexOf(".");
   const whole = dot > 0 ? text.slice(0, dot) : text;
-  const cents = dot > 0 ? text.slice(dot) : "";
+  const cents = dot > 0 ? text.slice(dot + 1) : "";
+  // The body sans in semibold with proportional figures (the display serif crowded long amounts,
+  // and the tabular set widens commas; a headline figure needs no column alignment);
+  // cents small and raised like a printed price, with the point kept for screen readers.
   return (
-    <span className={cn("figures font-display leading-none tracking-tight", className)}>
+    <span className={cn("font-sans font-semibold leading-none tracking-[-0.015em] [font-variant-numeric:lining-nums_proportional-nums]", className)}>
       {whole}
-      {cents && <span className="text-[0.55em] align-[0.62em] opacity-70">{cents}</span>}
+      {cents && (
+        <>
+          <span className="sr-only">.</span>
+          <span className="ml-[0.06em] align-[0.55em] text-[0.5em] font-medium tracking-normal opacity-70">
+            {cents}
+          </span>
+        </>
+      )}
     </span>
   );
 }
