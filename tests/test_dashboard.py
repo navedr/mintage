@@ -95,6 +95,7 @@ def test_balances_and_portfolio(engine, cipher):
         ("depository", "asset", 120050), ("investment", "asset", 358900),
         ("credit", "liability", 20000)]
     assert b["as_of"] == NOW
+    assert all(a["as_of"] == NOW for g in b["groups"] for a in g["accounts"])
     p = d["portfolio"]
     assert (p["currency"], p["value_cents"], p["other_cents"]) == ("USD", 368900, 0)
     assert [(h["ticker"], h["value_cents"]) for h in p["holdings"]] == [("VTI", 358900),

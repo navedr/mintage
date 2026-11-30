@@ -88,8 +88,8 @@ export function CashFlowPanel({ block, periodStart }: { block?: CurrencyBlock; p
               {f.swatch && <Swatch color={f.swatch} />}
               {f.label}
             </dt>
-            <dd className={cn("mt-2", f.tone)}>
-              <Figure text={f.text} className="text-[2rem] sm:text-[2.35rem] lg:text-[2.9rem]" />
+            <dd className={cn("mt-2 min-w-0 [overflow-wrap:anywhere]", f.tone)}>
+              <Figure text={f.text} className="text-[1.6rem] sm:text-[2.35rem] lg:text-[2.9rem]" />
             </dd>
           </div>
         ))}
@@ -98,7 +98,7 @@ export function CashFlowPanel({ block, periodStart }: { block?: CurrencyBlock; p
       <div className="mt-8">
         <div role="img" aria-label="Money in and out for the last 12 months" className="h-56 sm:h-64">
           <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 600, height: 240 }}>
-            <BarChart data={rows} barGap={2} barCategoryGap="22%"
+            <BarChart data={rows} accessibilityLayer={false} barGap={2} barCategoryGap="22%"
                       margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
               <CartesianGrid vertical={false} stroke="var(--hairline)" />
               <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: "var(--hairline-strong)" }}
@@ -124,6 +124,21 @@ export function CashFlowPanel({ block, periodStart }: { block?: CurrencyBlock; p
             </BarChart>
           </ResponsiveContainer>
         </div>
+        <table className="sr-only">
+          <caption>Money in and out by month, last 12 months</caption>
+          <thead>
+            <tr><th scope="col">Month</th><th scope="col">Money out</th><th scope="col">Money in</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.month}>
+                <th scope="row">{r.full}</th>
+                <td>{money(r.out, cur)}</td>
+                <td>{money(r.in, cur)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
         <p className="mt-2 text-sm text-muted-ink">
           Last 12 months. Months before the chosen period are dimmed.
         </p>

@@ -97,7 +97,8 @@ def _balances(conn: Connection) -> dict:
         t = r["type"] if r["type"] in ASSET_ORDER else "other"
         groups[t].append({"account_id": r["plaid_account_id"], "name": r["name"],
                           "mask": r["mask"], "institution": r["institution_name"],
-                          "balance_cents": int(r["balance_current_cents"])})
+                          "balance_cents": int(r["balance_current_cents"]),
+                          "as_of": r["balances_as_of"]})
     out_groups, assets, liabilities = [], 0, 0
     for t in ASSET_ORDER:
         if not groups.get(t):

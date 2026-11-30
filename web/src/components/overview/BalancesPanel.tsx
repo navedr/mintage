@@ -12,9 +12,22 @@ const GROUP_LABEL: Record<string, string> = {
   other: "Other",
 };
 
+/** "As of 2 hours ago", or "Oldest update 9 days ago" when banks last reported at different times. */
+function asOfCaption(b: Balances): string | undefined {
+  const times = b.groups.flatMap((g) => g.accounts.map((a) => a.as_of)).filter((t): t is string => !!t);
+  if (times.length === 0) return b.as_of ? `As of ${relativeTime(b.as_of)}` : undefined;
+  const ms = times.map((t) => new Date(t).getTime()).filter((n) => !Number.isNaN(n));
+  if (ms.length === 0) return undefined;
+  const oldest = new Date(Math.min(...ms)).toISOString();
+  const newest = new Date(Math.max(...ms)).toISOString();
+  return relativeTime(oldest) === relativeTime(newest)
+    ? `As of ${relativeTime(newest)}`
+    : `Oldest update ${relativeTime(oldest)}`;
+}
+
 export function BalancesPanel({ balances }: { balances: Balances }) {
   const b = balances;
-  const caption = b.as_of ? `As of ${relativeTime(b.as_of)}` : undefined;
+  const caption = asOfCaption(b);
   if (b.groups.length === 0) {
     return (
       <Panel id="balances" title="Balances now" caption={caption}>
@@ -54,7 +67,10 @@ export function BalancesPanel({ balances }: { balances: Balances }) {
                     <Link to={txnHref(a.account_id)} className={linkCls}>
                       {a.name}{a.mask ? ` ••${a.mask}` : ""}
                     </Link>
-                    <div className="truncate text-sm text-muted-ink">{a.institution}</div>
+                    <div className="truncate text-sm text-muted-ink">
+                      {a.institution}
+                      {a.as_of && <> · updated {relativeTime(a.as_of)}</>}
+                    </div>
                   </div>
                   <span className="figures shrink-0 whitespace-nowrap">{money(a.balance_cents, b.currency)}</span>
                 </li>

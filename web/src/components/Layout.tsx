@@ -76,7 +76,7 @@ export function Layout() {
             <Receipt className="size-4" aria-hidden />
             Transactions
           </NavLink>
-          <h2 id="nav-settings" className="mt-6 mb-1 px-3 text-sm text-muted-ink">Settings</h2>
+          <p id="nav-settings" className="mt-6 mb-1 px-3 text-sm text-muted-ink">Settings</p>
           <ul aria-labelledby="nav-settings" className="flex flex-col gap-0.5">
             {SETTINGS_LINKS.map(({ to, label, icon: Icon }) => (
               <li key={to}>

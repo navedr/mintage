@@ -19,6 +19,8 @@ const months = Array.from({ length: 12 }, (_, i) => {
   return { month: `${y}-${String(m).padStart(2, "0")}`, out_cents: 10000 * (i + 1), in_cents: 20000 };
 });
 
+const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+
 const dashboard: Dashboard = {
   period: { start: "2026-09-01", end: "2026-11-29" },
   currencies: [
@@ -42,10 +44,10 @@ const dashboard: Dashboard = {
     groups: [
       { type: "depository", kind: "asset", total_cents: 1500000,
         accounts: [{ account_id: "acc-1", name: "Checking", mask: "0001", institution: "Chase",
-                     balance_cents: 1500000 }] },
+                     balance_cents: 1500000, as_of: hoursAgo(2) }] },
       { type: "credit", kind: "liability", total_cents: 250000,
         accounts: [{ account_id: "acc-2", name: "Sapphire", mask: "4444", institution: "Chase",
-                     balance_cents: 250000 }] },
+                     balance_cents: 250000, as_of: hoursAgo(72) }] },
     ],
   },
   portfolio: {
@@ -84,6 +86,8 @@ describe("OverviewPage", () => {
     expect(within(cash).getByText(figure("+$1,789.45"))).toBeInTheDocument();
     expect(within(cash).getByRole("img", { name: /money in and out for the last 12 months/i }))
       .toBeInTheDocument();
+    const table = within(cash).getByRole("table", { name: /money in and out by month/i });
+    expect(within(table).getAllByRole("row")).toHaveLength(13);
     expect(dash).toHaveBeenCalledWith(expect.objectContaining({ start: expect.any(String) }));
 
     const spending = screen.getByRole("region", { name: "Spending breakdown" });
@@ -100,6 +104,9 @@ describe("OverviewPage", () => {
     const balances = screen.getByRole("region", { name: "Balances now" });
     expect(within(balances).getByText(figure("$12,500.00"))).toBeInTheDocument();
     expect(within(balances).getByText("Credit cards")).toBeInTheDocument();
+    expect(within(balances).getByText("Chase · updated 2 hours ago")).toBeInTheDocument();
+    expect(within(balances).getByText("Chase · updated 3 days ago")).toBeInTheDocument();
+    expect(within(balances).getByText("Oldest update 3 days ago")).toBeInTheDocument();
 
     const portfolio = screen.getByRole("region", { name: "Portfolio" });
     expect(within(portfolio).getByText("VTI")).toBeInTheDocument();

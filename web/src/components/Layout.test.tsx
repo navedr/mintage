@@ -25,7 +25,9 @@ describe("Layout", () => {
     const side = screen.getByRole("navigation", { name: "Sidebar" });
     expect(within(side).getByRole("link", { name: "Overview" })).toHaveAttribute("href", "/dashboard");
     expect(within(side).getByRole("link", { name: "Transactions" })).toHaveAttribute("href", "/transactions");
-    expect(within(side).getByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(within(side).getByText("Settings", { selector: "p" })).toBeInTheDocument();
+    expect(within(side).getByRole("list", { name: "Settings" })).toBeInTheDocument();
+    expect(within(side).queryByRole("heading")).not.toBeInTheDocument();
     for (const [name, href] of [
       ["Banks", "/settings/banks"], ["Accounts", "/settings/accounts"],
       ["Sync history", "/settings/history"], ["Spending rules", "/settings/rules"],

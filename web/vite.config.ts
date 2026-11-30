@@ -13,6 +13,8 @@ export default defineConfig({
   build: {
     outDir: path.resolve(__dirname, "../src/mintage/web_dist"),
     emptyOutDir: true,
+    // Single-user admin; Recharts is on the landing page, so splitting it out wouldn't help.
+    chunkSizeWarningLimit: 1000,
     modulePreload: { polyfill: false }, // keeps the build free of inline scripts (CSP)
   },
   server: {

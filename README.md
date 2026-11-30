@@ -36,7 +36,7 @@ The container's port is published on `127.0.0.1` only. The compose file sets `FO
 
 ## Link banks
 
-Open `BASE_URL/admin` (visiting the bare host `BASE_URL/` redirects there), sign in with GitHub, and choose **Add bank**. Complete Plaid Link and tick Investments if the institution holds brokerage accounts you want included. Data syncs right after linking and then on a schedule and on Plaid webhooks.
+Open `BASE_URL/admin` (visiting the bare host `BASE_URL/` redirects there), sign in with GitHub, open **Settings → Banks** (`/admin/settings/banks`) and choose **Add bank**. Complete Plaid Link and tick Investments if the institution holds brokerage accounts you want included. Data syncs right after linking and then on a schedule and on Plaid webhooks.
 
 ## Connect Claude
 

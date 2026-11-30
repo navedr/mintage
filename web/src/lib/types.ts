@@ -121,6 +121,7 @@ export interface BalanceAccount {
   mask: string | null;
   institution: string;
   balance_cents: number;
+  as_of: string | null; // when the bank last reported this balance
 }
 export interface BalanceGroup {
   type: string;
