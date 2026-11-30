@@ -106,6 +106,7 @@ class SyncEngine:
                                  modified=len(pages.modified), removed=len(pages.removed))
         log.info("sync ok", extra={"event": "sync", "item_id": item_id, "trigger": trigger,
                                    "count": len(pages.added) + len(pages.modified)})
+        self._refresh_balances(item_id, token)
         self._sync_investments(item, token)
         try:
             branding.refresh_branding(self._engine, self._gateway, item_id, self._clock())
@@ -114,6 +115,19 @@ class SyncEngine:
                                                           "error_code": type(exc).__name__})
         return SyncResult(item_id, ok=True, added=len(pages.added),
                           modified=len(pages.modified), removed=len(pages.removed))
+
+    def _refresh_balances(self, item_id: int, token: str) -> None:
+        """Best-effort daily balances: /transactions/sync only returns accounts that had new
+        transactions, so ask /accounts/get (free; Plaid's cached balances) every sync."""
+        try:
+            accounts = self._gateway.get_accounts(token)
+            with self._engine.begin() as conn:
+                repo.refresh_balances(conn, item_id=item_id, accounts=accounts,
+                                      now=iso(self._clock()))
+        except Exception as exc:  # balances are a refresh; never fail the sync over them
+            code = exc.error_code if isinstance(exc, PlaidError) else type(exc).__name__
+            log.warning("balance refresh failed",
+                        extra={"event": "balances", "item_id": item_id, "error_code": code})
 
     def _sync_investments(self, item, token: str) -> None:
         """Best-effort: nothing in here may ever escape and affect the transactions result."""

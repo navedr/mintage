@@ -112,3 +112,35 @@ def test_sync_all_skips_removed_items(engine, gateway, sync, cipher):
 
 def test_unknown_item_returns_not_ok(sync):
     assert sync.sync_item(999, "manual").error_code == "ITEM_NOT_FOUND"
+
+
+def _balance(engine, account_id="acc-1"):
+    from mintage.store.schema import accounts
+    with engine.connect() as c:
+        return c.execute(select(accounts.c.balance_current_cents)
+                         .where(accounts.c.plaid_account_id == account_id)).scalar_one()
+
+
+def test_quiet_sync_refreshes_balances_from_accounts_get(engine, gateway, sync, cipher):
+    from tests.factories import plaid_account
+    item_id = seed_item(engine, cipher)
+    gateway.sync_script = [sync_page(accounts=[plaid_account()], next_cursor="c1"),
+                           sync_page(next_cursor="c2")]  # second sync: nothing new, no accounts
+    sync.sync_item(item_id, "schedule")
+    gateway.accounts_result = [plaid_account(balances={
+        "current": 999.99, "available": 900.0, "limit": None, "iso_currency_code": "USD",
+        "unofficial_currency_code": None})]
+    result = sync.sync_item(item_id, "schedule")
+    assert result.ok
+    assert _balance(engine) == 99999
+    assert [c[0] for c in gateway.calls].count("get_accounts") == 2
+
+
+def test_accounts_get_failure_never_fails_the_sync(engine, gateway, sync, cipher):
+    from tests.factories import plaid_account
+    item_id = seed_item(engine, cipher)
+    gateway.sync_script = [sync_page(added=[plaid_txn()], accounts=[plaid_account()])]
+    gateway.accounts_result = PlaidError("INTERNAL_SERVER_ERROR")
+    result = sync.sync_item(item_id, "manual")
+    assert (result.ok, result.added) == (True, 1)
+    assert _balance(engine) == 120050  # balance from the sync response is kept

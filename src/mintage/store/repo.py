@@ -224,6 +224,13 @@ def apply_investments(conn: Connection, *, item_id: int, accounts: list[dict],
         investments="yes", inv_synced_through=window_end.isoformat()))
 
 
+def refresh_balances(conn: Connection, *, item_id: int, accounts: list[dict], now: str) -> None:
+    """Store fresh balances from /accounts/get (free, cached by Plaid) and snapshot them."""
+    _upsert(conn, accounts_t, "plaid_account_id",
+            [_account_row(item_id, a, now) for a in accounts])
+    record_balance_snapshots(conn, item_id, now)
+
+
 def apply_sync(conn: Connection, *, item_id: int, accounts: list[dict], added: list[dict],
                modified: list[dict], removed: list[dict], cursor: str, now: str) -> None:
     account_rows = [_account_row(item_id, a, now) for a in accounts]

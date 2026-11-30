@@ -27,6 +27,7 @@ class FakeGateway:
         self.institution_error = None
         self.holdings_script: list = []
         self.inv_txn_script: list = []
+        self.accounts_result: list | Exception | None = None  # None = [plaid_account()]
 
     def create_link_token(self, *, user_id, webhook_url, access_token=None):
         self.calls.append(("create_link_token", access_token))
@@ -68,7 +69,10 @@ class FakeGateway:
                 "primary_color": "#117ACA", "url": "https://bank.example"}
 
     def get_accounts(self, access_token):
-        return [plaid_account()]
+        self.calls.append(("get_accounts", access_token))
+        if isinstance(self.accounts_result, Exception):
+            raise self.accounts_result
+        return [plaid_account()] if self.accounts_result is None else self.accounts_result
 
     def get_item(self, access_token):
         return {"item_id": "item-1"}
