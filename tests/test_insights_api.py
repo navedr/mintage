@@ -8,7 +8,15 @@ from mintage.admin.deps import AdminDeps, make_templates
 from mintage.admin.insights_api import register_insights_api
 from mintage.admin.sessions import SESSION_COOKIE, SessionStore
 from mintage.store import repo
-from tests.factories import plaid_account, plaid_txn, seed_item
+from tests.factories import (
+    inv_account,
+    plaid_account,
+    plaid_holding,
+    plaid_inv_txn,
+    plaid_security,
+    plaid_txn,
+    seed_item,
+)
 from tests.fakes import FakeGateway, FakeGitHub, InlineExecutor, RecordingSync
 
 NOW = "2026-11-29T01:00:00+00:00"
@@ -98,7 +106,8 @@ def test_insights_endpoints_require_session(ctx):
     client, _ = ctx
     client.cookies.clear()
     for path in ("net-worth", "recurring", "alerts", "spending?start=2026-11-01&end=2026-11-30",
-                 "spending/TRAVEL?start=2026-11-01&end=2026-11-30", "merchants/Cafe"):
+                 "spending/TRAVEL?start=2026-11-01&end=2026-11-30", "merchants/Cafe",
+                 "investments?start=2026-11-01&end=2026-11-30"):
         assert client.get(f"/admin/api/{path}").status_code == 401
 
 
@@ -310,3 +319,32 @@ def test_transactions_exact_filters(ctx):
     assert client.get(q + "&category=TRAVEL").json()["total"] == 0
     assert client.get(q + "&category=food").status_code == 400
     assert client.get(q + "&merchant=" + "x" * 201).status_code == 400
+
+
+def test_investments(ctx, engine):
+    client, deps = ctx
+    with engine.begin() as c:
+        item_id = repo.list_items(c)[0].id
+        repo.apply_investments(
+            c, item_id=item_id, now=NOW, window_start=date(2024, 11, 29),
+            window_end=date(2026, 11, 29), accounts=[inv_account()],
+            securities=[plaid_security()],
+            holdings=[plaid_holding()],  # VTI 3589.00, cost 3000.00
+            transactions=[
+                plaid_inv_txn(investment_transaction_id="div", type="cash", subtype="dividend",
+                              amount=-12.34, date=date(2026, 11, 20)),
+                plaid_inv_txn(investment_transaction_id="dep", type="cash", subtype="deposit",
+                              amount=-500.0, date=date(2026, 10, 2)),
+            ])
+    body = client.get("/admin/api/investments?start=2026-10-01&end=2026-11-30").json()
+    assert set(body) == {"currency", "other_currencies", "as_of", "value_cents",
+                         "cost_basis_cents", "gain_cents", "holdings", "by_account", "by_type",
+                         "months", "totals"}
+    assert (body["value_cents"], body["cost_basis_cents"], body["gain_cents"]) == (
+        358_900, 300_000, 58_900)
+    assert body["holdings"][0]["ticker"] == "VTI" and body["holdings"][0]["share"] == 1.0
+    assert [m["month"] for m in body["months"]] == ["2026-10", "2026-11"]
+    assert body["totals"]["dividends_cents"] == 1_234
+    assert body["totals"]["deposits_cents"] == 50_000
+    assert client.get("/admin/api/investments?start=x&end=2026-11-30").status_code == 400
+    assert deps.gateway.calls == []

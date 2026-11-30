@@ -5,7 +5,15 @@ from fastmcp import Client, FastMCP
 
 from mintage import tools
 from mintage.store import repo
-from tests.factories import plaid_account, plaid_txn, seed_item
+from tests.factories import (
+    inv_account,
+    plaid_account,
+    plaid_holding,
+    plaid_inv_txn,
+    plaid_security,
+    plaid_txn,
+    seed_item,
+)
 
 SYNCED = "2026-11-29T01:00:00+00:00"
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
@@ -51,7 +59,8 @@ async def test_insight_tools_are_registered_read_only(engine, seeded):
     tools.register_tools(mcp, engine, clock=lambda: NOW)
     async with Client(mcp) as client:
         listed = {t.name: t for t in await client.list_tools()}
-        for name in ("net_worth_history", "recurring_charges", "unusual_activity"):
+        for name in ("net_worth_history", "recurring_charges", "unusual_activity",
+                     "investment_performance"):
             assert listed[name].annotations.read_only_hint is True
             assert "untrusted data" in listed[name].description
         result = await client.call_tool("net_worth_history", {"range": "1y"})
@@ -109,3 +118,39 @@ def test_unusual_activity(engine, seeded):
     assert out["dismissed_count"] == 1
     assert [a["merchant"] for a in full["alerts"]] == ["TV Store", "Acme Tools"]
     assert full["alerts"][0]["dismissed"] is True
+
+
+def test_investment_performance(engine, seeded):
+    with engine.begin() as c:
+        repo.apply_investments(
+            c, item_id=seeded, now=SYNCED, window_start=date(2024, 11, 29),
+            window_end=date(2026, 11, 29), accounts=[inv_account()],
+            securities=[plaid_security()], holdings=[plaid_holding()],
+            transactions=[
+                plaid_inv_txn(investment_transaction_id="div", type="cash", subtype="dividend",
+                              amount=-12.34, date=date(2026, 11, 20)),
+                plaid_inv_txn(investment_transaction_id="fee", type="fee", subtype="account fee",
+                              amount=5.0, date=date(2026, 11, 21)),
+                plaid_inv_txn(investment_transaction_id="old", type="cash", subtype="dividend",
+                              amount=-99.0, date=date(2025, 11, 1)),
+            ])
+    with engine.connect() as c:
+        out = tools.investment_performance_impl(c, NOW)
+        nov = tools.investment_performance_impl(c, NOW, start_date="2026-11-01",
+                                                end_date="2026-11-30")
+        for bad in ({"start_date": "nope"},
+                    {"start_date": "2026-11-20", "end_date": "2026-11-01"}):
+            with pytest.raises(tools.ToolInputError):
+                tools.investment_performance_impl(c, NOW, **bad)
+    assert ENVELOPE <= set(out)
+    assert out["period"] == {"start": "2025-11-29", "end": "2026-11-29"}
+    assert (out["total_value"], out["total_cost_basis"], out["unrealized_gain"]) == (
+        "3589.00", "3000.00", "+589.00")
+    holding = out["holdings"][0]
+    assert holding["ticker"] == "VTI" and holding["gain_pct"] == "19.6"
+    assert holding["accounts"] == [{"account": "Brokerage ••7777", "value": "3589.00"}]
+    assert out["totals"] == {"dividends": "+12.34", "interest": "0.00", "fees": "-5.00",
+                             "deposits": "0.00", "withdrawals": "0.00"}
+    assert len(out["monthly"]) == 13
+    assert nov["monthly"] == [{"month": "2026-11", "dividends": "+12.34", "interest": "0.00",
+                               "fees": "-5.00", "deposits": "0.00", "withdrawals": "0.00"}]

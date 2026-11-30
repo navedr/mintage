@@ -8,13 +8,14 @@ from datetime import date, timedelta
 
 from sqlalchemy import Connection, func, select
 
-from mintage.insights import alerts, merchants, networth, recurring, spending
+from mintage.insights import alerts, investments, merchants, networth, recurring, spending
 from mintage.spending import SpendingRules
 from mintage.store import queries, repo
 from mintage.store import settings as store_settings
 from mintage.store.queries import MERCHANT_KEY, SummaryFilter, _visible_account_conds
 from mintage.store.schema import accounts as a
 from mintage.store.schema import balance_snapshots as bs
+from mintage.store.schema import investment_transactions as x
 from mintage.store.schema import items as i
 from mintage.store.schema import transactions as t
 
@@ -186,3 +187,23 @@ def category_detail(conn: Connection, category: str, start: date, end: date) -> 
 
 def merchant(conn: Connection, key: str, today: date) -> dict | None:
     return merchants.build_merchant(key, txn_rows(conn, None, merchant=key), today)
+
+
+# ---- investments --------------------------------------------------------------
+
+def inv_txn_rows(conn: Connection, start: date, end: date) -> list[dict]:
+    joined = x.join(a, x.c.account_id == a.c.plaid_account_id).join(i, a.c.item_id == i.c.id)
+    rows = conn.execute(
+        select(x.c.date, x.c.type, x.c.subtype, x.c.amount_cents, x.c.fees_cents, x.c.currency)
+        .select_from(joined)
+        .where(*_visible_account_conds(()), x.c.date >= start.isoformat(),
+               x.c.date <= end.isoformat())
+    ).all()
+    return [{"date": date.fromisoformat(r.date), "type": r.type, "subtype": r.subtype,
+             "amount_cents": r.amount_cents, "fees_cents": r.fees_cents,
+             "currency": r.currency} for r in rows]
+
+
+def investment_performance(conn: Connection, start: date, end: date) -> dict:
+    holdings = [dict(r) for r in queries.holding_rows(conn)]
+    return investments.build_investments(holdings, inv_txn_rows(conn, start, end), start, end)

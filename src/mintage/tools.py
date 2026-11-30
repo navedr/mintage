@@ -379,6 +379,61 @@ def unusual_activity_impl(conn: Connection, now: datetime, *,
     }
 
 
+PERF_DEFAULT_DAYS = 365
+# monthly field -> sign in the money-in-positive convention, as seen from the investment account
+PERF_FIELDS = {"dividends": 1, "interest": 1, "fees": -1, "deposits": 1, "withdrawals": -1}
+
+
+def _pct(part: int, whole: int | None) -> str | None:
+    return f"{Decimal(part) * 100 / whole:.1f}" if whole else None
+
+
+def _perf_months(m: dict) -> dict:
+    return {k: format_signed(sign * m[f"{k}_cents"]) for k, sign in PERF_FIELDS.items()}
+
+
+def investment_performance_impl(conn: Connection, now: datetime, *, start_date=None,
+                                end_date=None) -> dict:
+    end = _date(end_date, "end_date") or now.date()
+    start = _date(start_date, "start_date") or end - timedelta(days=PERF_DEFAULT_DAYS)
+    if start > end:
+        raise ToolInputError("start_date must be on or before end_date")
+    p = rows.investment_performance(conn, start, end)
+    return {
+        "period": {"start": start.isoformat(), "end": end.isoformat()},
+        "currency": p["currency"], "other_currencies": p["other_currencies"],
+        "as_of": p["as_of"],
+        "amounts_are": ("values and cost basis are positive market amounts; gains are signed;"
+                        " monthly figures are signed as seen from the investment accounts"
+                        " (dividends, interest and deposits positive; fees and withdrawals"
+                        " negative). Holdings are current; the period applies to monthly figures"
+                        " only. Gain totals cover only holdings with a known cost basis."),
+        "total_value": format_cents(p["value_cents"]),
+        "total_cost_basis": _cents(p["cost_basis_cents"]),
+        "unrealized_gain": (None if p["gain_cents"] is None
+                            else format_signed(p["gain_cents"])),
+        "holdings": [{
+            "name": h["name"], "ticker": h["ticker"], "type": h["type"],
+            "value": format_cents(h["value_cents"]),
+            "cost_basis": _cents(h["cost_basis_cents"]),
+            "gain": None if h["gain_cents"] is None else format_signed(h["gain_cents"]),
+            "gain_pct": (None if h["gain_cents"] is None
+                         else _pct(h["gain_cents"], h["cost_basis_cents"])),
+            "share_pct": _pct(h["value_cents"], p["value_cents"]),
+            "accounts": [{"account": _acct_label(a["name"], a["mask"]),
+                          "value": format_cents(a["value_cents"])} for a in h["accounts"]],
+        } for h in p["holdings"]],
+        "by_account": [{"account": _acct_label(a["name"], a["mask"]),
+                        "institution": a["institution"], "value": format_cents(a["value_cents"])}
+                       for a in p["by_account"]],
+        "by_type": [{"type": t["type"], "value": format_cents(t["value_cents"])}
+                    for t in p["by_type"]],
+        "monthly": [{"month": m["month"], **_perf_months(m)} for m in p["months"]],
+        "totals": _perf_months(p["totals"]),
+        **_envelope(conn, now),
+    }
+
+
 RO = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
                      openWorldHint=False)
 
@@ -483,3 +538,12 @@ def register_tools(mcp: FastMCP, engine: Engine,
         " include_dismissed=true." + NOTES))
     def unusual_activity(include_dismissed: bool = False) -> dict:
         return run(unusual_activity_impl, include_dismissed=include_dismissed)
+
+    @mcp.tool(annotations=RO, description=(
+        "Investment performance: current holdings with value, cost basis and gain/loss,"
+        " allocation by account and security type, and per-month dividends, interest, fees,"
+        " deposits and withdrawals for the period (dates YYYY-MM-DD, default: last 365 days)."
+        " Main currency only." + NOTES))
+    def investment_performance(start_date: str | None = None,
+                               end_date: str | None = None) -> dict:
+        return run(investment_performance_impl, start_date=start_date, end_date=end_date)

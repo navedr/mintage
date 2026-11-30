@@ -168,3 +168,14 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
         with deps.engine.connect() as conn:
             body = rows.merchant(conn, key, deps.clock().date())
         return JSONResponse(body) if body else json_error(404, "unknown_merchant")
+
+    @mcp.custom_route("/admin/api/investments", methods=["GET"])
+    async def investment_performance(request: Request):
+        guard = api_guard(deps, request, mutate=False)
+        if isinstance(guard, JSONResponse):
+            return guard
+        period = parse_period(request)
+        if isinstance(period, JSONResponse):
+            return period
+        with deps.engine.connect() as conn:
+            return JSONResponse(rows.investment_performance(conn, *period))
