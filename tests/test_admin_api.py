@@ -45,6 +45,13 @@ def synced_item(engine, cipher, **kw):
     return item_id
 
 
+def test_expired_session_is_reported_as_expired(ctx):
+    client, _, _ = ctx
+    client.cookies.set(SESSION_COOKIE, "no-longer-valid")
+    r = client.get("/admin/api/session")
+    assert r.status_code == 401 and r.json() == {"error": "session_expired"}
+
+
 def test_session_returns_csrf(ctx):
     client, _, session = ctx
     assert client.get("/admin/api/session").json() == {"csrf": session.csrf_token}

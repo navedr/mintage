@@ -35,7 +35,7 @@ export function Layout() {
 
   async function logout() {
     await api.logout().catch(() => undefined);
-    window.location.assign("/admin/login");
+    window.location.assign("/admin/login?signed_out=1");
   }
 
   return (

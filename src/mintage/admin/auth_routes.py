@@ -30,7 +30,8 @@ def register_auth_routes(mcp: FastMCP, deps: AdminDeps) -> None:
     redirect_uri = f"{deps.settings.base_url}/admin/callback"
     key = deps.settings.jwt_signing_key
 
-    @mcp.custom_route("/admin/login", methods=["GET"])
+    # /admin/login itself is the React sign-in page (served by the SPA); its button comes here.
+    @mcp.custom_route("/admin/login/github", methods=["GET"])
     async def login(request: Request):
         state = secrets.token_urlsafe(24)
         verifier = secrets.token_urlsafe(48)
@@ -49,12 +50,18 @@ def register_auth_routes(mcp: FastMCP, deps: AdminDeps) -> None:
     @mcp.custom_route("/admin/callback", methods=["GET"])
     async def callback(request: Request):
         def fail(status: int, reason: str):
-            log.warning("admin login failed", extra={"event": "admin_login", "reason": reason})
-            resp = render(deps, "message.html", status_code=status, title="Sign-in failed",
-                          message="Sign-in failed. Close this tab and try again.")
+            # status is kept for the log only: the browser goes back to the sign-in page, which
+            # shows one plain sentence for "not_allowed", "cancelled" or "failed".
+            log.warning("admin login failed",
+                        extra={"event": "admin_login", "reason": reason, "status": status})
+            shown = {"user_not_allowed": "not_allowed", "cancelled": "cancelled"}.get(reason,
+                                                                                     "failed")
+            resp = RedirectResponse(f"/admin/login?error={shown}", status_code=303)
             resp.delete_cookie(LOGIN_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
             return resp
 
+        if request.query_params.get("error") == "access_denied":  # Cancel on GitHub's page
+            return fail(400, "cancelled")
         raw = request.cookies.get(LOGIN_COOKIE)
         code, state = request.query_params.get("code"), request.query_params.get("state")
         if not raw or not code or not state:
@@ -90,6 +97,6 @@ def register_auth_routes(mcp: FastMCP, deps: AdminDeps) -> None:
             return render(deps, "message.html", status_code=403, title="Forbidden",
                           message="Invalid or expired request.")
         deps.sessions.destroy(request.cookies.get(SESSION_COOKIE))
-        resp = RedirectResponse("/admin/login", status_code=303)
+        resp = RedirectResponse("/admin/login?signed_out=1", status_code=303)
         resp.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
         return resp

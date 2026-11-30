@@ -6,6 +6,7 @@ import { SettingsLayout } from "@/components/SettingsLayout";
 import { AccountsPage } from "@/pages/AccountsPage";
 import { BanksPage } from "@/pages/BanksPage";
 import { HistoryPage } from "@/pages/HistoryPage";
+import { LoginPage } from "@/pages/LoginPage";
 import { OverviewPage } from "@/pages/OverviewPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { TransactionsPage } from "@/pages/TransactionsPage";
@@ -19,6 +20,8 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <BrowserRouter basename="/admin">
         <Routes>
+          {/* Outside Layout: the sign-in page makes no signed-in API calls. */}
+          <Route path="login" element={<LoginPage />} />
           <Route element={<Layout />}>
             <Route index element={<Navigate replace to="/dashboard" />} />
             <Route path="dashboard" element={<OverviewPage />} />

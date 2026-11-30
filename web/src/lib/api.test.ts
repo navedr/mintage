@@ -46,6 +46,12 @@ describe("api client", () => {
     expect(assign).toHaveBeenCalledWith("/admin/login");
   });
 
+  it("tells the sign-in page when a session timed out", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(401, { error: "session_expired" })));
+    await expect(api.overview()).rejects.toBeInstanceOf(ApiError);
+    expect(assign).toHaveBeenCalledWith("/admin/login?expired=1");
+  });
+
   it("surfaces API error codes", async () => {
     vi.stubGlobal(
       "fetch",

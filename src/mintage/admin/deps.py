@@ -68,7 +68,9 @@ def api_guard(deps: AdminDeps, request: Request, *, mutate: bool) -> AdminSessio
     """Session for an authorized API call, or the JSON error response to return."""
     session = current_session(deps, request)
     if session is None:
-        return json_error(401, "unauthenticated")
+        # A cookie that no longer maps to a session means it timed out; the sign-in page says so.
+        expired = bool(request.cookies.get(SESSION_COOKIE))
+        return json_error(401, "session_expired" if expired else "unauthenticated")
     if mutate and not csrf_ok(deps, request, session, request.headers.get("x-csrf-token")):
         return json_error(403, "forbidden")
     return session

@@ -69,8 +69,13 @@ def test_unknown_api_path_is_json_404(client):
 
 
 def test_login_route_not_shadowed_by_spa(client):
-    r = client.get("/admin/login", follow_redirects=False)
+    r = client.get("/admin/login/github", follow_redirects=False)
     assert r.status_code == 303 and "github.com" in r.headers["location"]
+
+
+def test_login_page_is_the_spa(client):
+    r = client.get("/admin/login", follow_redirects=False)
+    assert r.status_code == 200 and "text/html" in r.headers["content-type"]
 
 
 def test_spa_not_built_returns_503(settings, tmp_path):

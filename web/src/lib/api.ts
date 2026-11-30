@@ -19,8 +19,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const resp = await fetch(path, { credentials: "same-origin", ...init });
   if (resp.status === 401) {
     csrf = null;
-    window.location.assign("/admin/login");
-    throw new ApiError(401, "unauthenticated");
+    const code = (await resp.json().catch(() => ({}))).error;
+    // A session that timed out gets a note on the sign-in page; a first visit doesn't.
+    window.location.assign(code === "session_expired" ? "/admin/login?expired=1" : "/admin/login");
+    throw new ApiError(401, typeof code === "string" ? code : "unauthenticated");
   }
   const body = await resp.json().catch(() => ({}));
   if (!resp.ok) {

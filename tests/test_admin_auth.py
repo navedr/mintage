@@ -42,7 +42,7 @@ def build(settings, engine, cipher, clock, github):
 
 
 def login(client):
-    r = client.get("/admin/login", follow_redirects=False)
+    r = client.get("/admin/login/github", follow_redirects=False)
     state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
     return client.get("/admin/callback", params={"code": "abc", "state": state},
                       follow_redirects=False)
@@ -50,7 +50,7 @@ def login(client):
 
 def test_login_redirects_to_github_with_pkce(settings, engine, cipher, clock):
     client, _ = build(settings, engine, cipher, clock, FakeGitHub())
-    r = client.get("/admin/login", follow_redirects=False)
+    r = client.get("/admin/login/github", follow_redirects=False)
     assert r.status_code == 303
     q = parse_qs(urlparse(r.headers["location"]).query)
     assert q["state"][0] and q["code_challenge"][0]
@@ -72,23 +72,31 @@ def test_allowed_user_gets_session(settings, engine, cipher, clock):
 def test_other_github_user_is_forbidden(settings, engine, cipher, clock):
     client, _ = build(settings, engine, cipher, clock, FakeGitHub(user_id=1))
     r = login(client)
-    assert r.status_code == 403
+    assert r.status_code == 303 and r.headers["location"] == "/admin/login?error=not_allowed"
     assert SESSION_COOKIE not in r.headers.get("set-cookie", "")
     assert client.get("/admin").text == "out"
 
 
 def test_state_mismatch_rejected(settings, engine, cipher, clock):
     client, _ = build(settings, engine, cipher, clock, FakeGitHub())
-    client.get("/admin/login", follow_redirects=False)
+    client.get("/admin/login/github", follow_redirects=False)
     r = client.get("/admin/callback", params={"code": "abc", "state": "forged"},
                    follow_redirects=False)
-    assert r.status_code == 400
+    assert r.status_code == 303 and r.headers["location"] == "/admin/login?error=failed"
 
 
 def test_callback_without_login_cookie_rejected(settings, engine, cipher, clock):
     client, _ = build(settings, engine, cipher, clock, FakeGitHub())
     r = client.get("/admin/callback", params={"code": "abc", "state": "x"}, follow_redirects=False)
-    assert r.status_code == 400
+    assert r.status_code == 303 and r.headers["location"] == "/admin/login?error=failed"
+
+
+def test_cancel_on_github_says_cancelled(settings, engine, cipher, clock):
+    client, _ = build(settings, engine, cipher, clock, FakeGitHub())
+    client.get("/admin/login/github", follow_redirects=False)
+    r = client.get("/admin/callback", params={"error": "access_denied", "state": "x"},
+                   follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/admin/login?error=cancelled"
 
 
 def test_idle_and_absolute_expiry(settings, engine, cipher, clock):
@@ -115,7 +123,7 @@ def test_logout_requires_csrf_and_origin(settings, engine, cipher, clock):
                        headers={"origin": "https://evil.example"}).status_code == 403
     r = client.post("/admin/logout", data={"csrf": session.csrf_token},
                     headers={"origin": "https://testserver"}, follow_redirects=False)
-    assert r.status_code == 303
+    assert r.status_code == 303 and r.headers["location"] == "/admin/login?signed_out=1"
     assert client.get("/admin").text == "out"
 
 
