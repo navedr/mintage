@@ -207,7 +207,7 @@ Rules for the shape:
 from datetime import date
 
 from mintage.dashboard import build_dashboard, month_window_start
-from mintage.spending import default_rules
+from mintage.spending import SpendingRules
 from mintage.store import queries, repo
 from tests.factories import plaid_account, plaid_holding, plaid_security, plaid_txn, seed_item
 
@@ -244,7 +244,7 @@ def test_cash_flow_categories_merchants_and_accounts(engine, cipher):
         plaid_txn(transaction_id="f", date=date(2026, 3, 4), amount=7.0),            # before period
     ])
     with engine.connect() as c:
-        d = build_dashboard(c, date(2026, 10, 1), date(2026, 11, 30), default_rules())
+        d = build_dashboard(c, date(2026, 10, 1), date(2026, 11, 30), SpendingRules())
     assert d["period"] == {"start": "2026-10-01", "end": "2026-11-30"}
     [usd] = d["currencies"]
     assert usd["currency"] == "USD"
@@ -289,10 +289,10 @@ def test_balances_and_portfolio(engine, cipher):
                                holdings=[plaid_holding(),
                                          plaid_holding(security_id="sec-cash",
                                                        institution_value=100.0)],
-                               transactions=[], start=date(2026, 1, 1), end=date(2026, 11, 29),
+                               transactions=[], window_start=date(2026, 1, 1), window_end=date(2026, 11, 29),
                                now=NOW)
     with engine.connect() as c:
-        d = build_dashboard(c, date(2026, 11, 1), date(2026, 11, 30), default_rules())
+        d = build_dashboard(c, date(2026, 11, 1), date(2026, 11, 30), SpendingRules())
     b = d["balances"]
     assert (b["currency"], b["other_currencies"]) == ("USD", ["CAD"])
     assert (b["assets_cents"], b["liabilities_cents"], b["net_worth_cents"]) == (
@@ -312,7 +312,7 @@ def test_balances_and_portfolio(engine, cipher):
 
 def test_empty_database(engine):
     with engine.connect() as c:
-        d = build_dashboard(c, date(2026, 11, 1), date(2026, 11, 30), default_rules())
+        d = build_dashboard(c, date(2026, 11, 1), date(2026, 11, 30), SpendingRules())
     assert d["currencies"] == []
     assert d["balances"]["groups"] == [] and d["balances"]["net_worth_cents"] == 0
     assert d["portfolio"]["holdings"] == [] and d["portfolio"]["value_cents"] == 0
@@ -323,12 +323,12 @@ def test_hidden_accounts_are_left_out(engine, cipher):
     with engine.begin() as c:
         repo.set_account_hidden(c, "acc-1", True)
     with engine.connect() as c:
-        d = build_dashboard(c, date(2026, 11, 1), date(2026, 11, 30), default_rules())
+        d = build_dashboard(c, date(2026, 11, 1), date(2026, 11, 30), SpendingRules())
         assert queries.account_flows(c, date(2026, 11, 1), date(2026, 11, 30)) == []
     assert d["currencies"] == [] and d["balances"]["groups"] == []
 ```
 
-Before running, confirm the helper names these tests import actually exist with these signatures: `mintage.spending.default_rules` (if the module names it differently, e.g. `DEFAULT_RULES` or `SpendingRules.default()`, use the real one), and `repo.apply_investments(...)` keyword arguments (read its definition in `src/mintage/store/repo.py` and adapt the call — keep the asserted values). Do not change any asserted number.
+`SpendingRules()` is the default rule set (transfers, card payments and income are not spending; income counts as income). Do not change any asserted number.
 
 `tests/test_insights_api.py` — reuse the `ctx` fixture pattern from `tests/test_admin_api.py` (copy it, registering `register_insights_api` instead of `register_admin_api`):
 
@@ -608,7 +608,7 @@ def build_dashboard(conn: Connection, start: date, end: date, rules: SpendingRul
     }
 ```
 
-Notes: `in_cat` is only used for its `total_cents` (top_n=1 keeps the payload small; `total_cents` is computed over all groups). Check `summarize`'s total really sums every group, not only the top_n (it does: `sum(g.total for g in groups)` before slicing). If `price_as_of` comes back as a `date` object rather than a string, convert with `.isoformat()`. If `default_rules` has another name, fix the test import only.
+Notes: `in_cat` is only used for its `total_cents` (top_n=1 keeps the payload small; `total_cents` is computed over all groups). Check `summarize`'s total really sums every group, not only the top_n (it does: `sum(g.total for g in groups)` before slicing). If `price_as_of` comes back as a `date` object rather than a string, convert with `.isoformat()`.
 
 - [ ] **Step 5: Create `src/mintage/admin/insights_api.py`:**
 
