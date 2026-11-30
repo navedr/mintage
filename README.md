@@ -1,6 +1,20 @@
 # Mintage
 
-Mintage is a self-hosted, read-only server that gives Claude access to your own bank, card and investment data. It pulls data from Plaid, stores it in a local SQLite database, and exposes it over MCP (the Model Context Protocol). It is built for a single user: one GitHub account is allowed in, and nobody else can sign in. It works as a custom connector in claude.ai and as an MCP server in Claude Code. Linked banks show their logos, taken from Plaid institution metadata.
+Mintage is a self-hosted, read-only server that gives Claude access to your own bank, card and investment data. It pulls data from Plaid, stores it in a local SQLite database, and exposes it over MCP (the Model Context Protocol). It is built for a single user: one GitHub account is allowed in, and nobody else can sign in. It works as a custom connector in claude.ai and as an MCP server in Claude Code. Linked banks show their logos, from Plaid institution metadata or, when Plaid has none, the bank's own site icon.
+
+
+## What you get
+
+**In Claude** (claude.ai on web, desktop and mobile, and Claude Code): ask about your money in plain language, for example "What did I spend on food last month?", "What subscriptions am I paying for?", "How has my net worth changed this year?" or "Anything unusual on my cards lately?". Claude answers from your own data through ten read-only tools (listed under [Tools](#tools)).
+
+**In the admin web app** at `BASE_URL/admin` (works on phones, light and dark):
+
+- **Overview**: net worth over time, cash flow by month, "Worth a look" (unusual charges you can mark as fine), spending by category, money in and out per account, balances now and your portfolio.
+- **Spending**: totals by category with "vs usual" and year-over-year comparisons, a 12-month trend, and a page per category with its sub-categories and top merchants.
+- **Recurring**: subscriptions and bills with their monthly cost and next expected date, regular income, and charges that stopped.
+- **Investments**: gain or loss per holding against cost basis, allocation by account and type, and dividends, interest, fees and contributions by month.
+- **Transactions**: every transaction the way your bank shows it, filterable by account, period, merchant, category and text. Every merchant name opens a page with its history.
+- **Settings**: link and fix banks, hide accounts from Claude, sync history, and the spending rules that decide what counts as spending or income.
 
 ## Safety model
 
@@ -9,6 +23,7 @@ Mintage is a self-hosted, read-only server that gives Claude access to your own 
 - **Tokens encrypted at rest.** Plaid access tokens are encrypted with Fernet (`TOKEN_ENCRYPTION_KEY`) before they are written to the database.
 - **One person.** Sign-in is GitHub OAuth, restricted to a single numeric GitHub user ID (`ALLOWED_GITHUB_USER_ID`).
 - **Admin hardening.** The admin UI uses a session cookie plus CSRF protection. Plaid webhook signatures are verified before a webhook is acted on.
+- **What leaves the server.** Mintage talks to Plaid (bank data), GitHub (sign-in) and, once per bank every 30 days, the bank's public website to fetch its icon when Plaid has no logo (HTTPS only, public addresses only, size- and time-limited). Nothing else is sent anywhere; no analytics.
 - **What is stored where.** Everything lives in `DATA_DIR` (`./data` in the compose example): accounts, balances, transactions, holdings and investment transactions, plus the encrypted Plaid tokens. Bank credentials never reach Mintage; they are entered only in Plaid Link. Secrets live in your `.env`.
 
 ## Plaid Trial plan: read this first
@@ -36,7 +51,7 @@ The container's port is published on `127.0.0.1` only. The compose file sets `FO
 
 ## Link banks
 
-Open `BASE_URL/admin` (visiting the bare host `BASE_URL/` redirects there), sign in with GitHub, open **Settings → Banks** (`/admin/settings/banks`) and choose **Add bank**. Complete Plaid Link and tick Investments if the institution holds brokerage accounts you want included. Data syncs right after linking and then on a schedule and on Plaid webhooks.
+Open `BASE_URL/admin` (visiting the bare host `BASE_URL/` redirects there), choose **Sign in with GitHub** on the sign-in page, open **Settings → Banks** (`/admin/settings/banks`) and choose **Add bank**. Complete Plaid Link and tick Investments if the institution holds brokerage accounts you want included. Tick every account you want in Plaid's account picker: one bank login is one Item, however many accounts it holds, and an account skipped now can only be added later by re-linking. Data syncs right after linking; see [How fresh is the data](#how-fresh-is-the-data).
 
 ## Connect Claude
 
@@ -53,10 +68,23 @@ Open `BASE_URL/admin` (visiting the bare host `BASE_URL/` redirects there), sign
 | `connection_status` | Health of each linked bank, data age, and what to do if a connection needs attention. |
 | `portfolio_holdings` | Current holdings with quantity, price, market value, cost basis, unrealized gain and weight, grouped by security, account or type. |
 | `investment_activity` | Buys, sells, dividends, fees and transfers, filterable by type and ticker, with paging. |
+| `investment_performance` | Gain or loss per holding, allocation, and dividends, interest, fees and contributions by month over a period. |
+| `net_worth_history` | Daily net worth for 3 months, 1 year or 2 years. Before the first balance snapshot, cash minus debts is estimated from transactions (flagged as estimated); investments have no history before it. |
+| `recurring_charges` | Subscriptions and bills detected from the last 25 months (weekly to yearly, amounts within ±20%), with monthly cost, next expected date and price changes; optionally regular income and stopped charges. Follows your spending rules. |
+| `unusual_activity` | Charges in the last 30 days worth a look: large for that merchant, a new merchant, a possible duplicate, or a recurring price increase. Items dismissed in the admin app are left out by default. |
 
 **Sign convention.** Transaction amounts are signed from your point of view: money coming in is positive (`+120.00`), money going out is negative (`-45.30`). Totals in `spending_summary` and holdings values are reported as positive amounts.
 
 **Spending rules.** What counts as spending or income is configured in the admin UI on the Spending rules page (`/admin/settings/rules`), not hardcoded: which categories count as spending or income, whether refunds are netted against spending, and description phrases that are never or always counted. The rules in effect are echoed back in each summary as `rules_applied`, and a caller can pass `ignore_spending_rules=true` to count every transaction in the chosen direction.
+
+## How fresh is the data
+
+Two steps decide it:
+
+1. **Plaid checks your bank** on its own schedule, typically a few times a day for transactions and about once a day for investments. Mintage never pays to force a refresh.
+2. **Mintage pulls from Plaid** when Plaid says new data is ready (webhook), every `SYNC_INTERVAL_HOURS` (default 6), when you press **Sync now**, and right after you link or fix a bank. Each sync fetches new and changed transactions, refreshes balances (Plaid's cached balances via the free `/accounts/get`), records a daily balance snapshot per account (used by the net worth chart), and updates investments.
+
+So new transactions usually appear within a few hours of posting; balances are as fresh as Plaid's last check.
 
 ## Operations
 
