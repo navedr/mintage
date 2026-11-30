@@ -25,6 +25,7 @@ class FakeGateway:
         self.webhook_keys: dict[str, dict] = {}
         self.exchange_result = ("access-sandbox-new", "item-new")
         self.institution_error = None
+        self.institution_logo: str | None = TINY_PNG_B64
         self.holdings_script: list = []
         self.inv_txn_script: list = []
         self.accounts_result: list | Exception | None = None  # None = [plaid_account()]
@@ -65,7 +66,8 @@ class FakeGateway:
         self.calls.append(("get_institution", institution_id))
         if self.institution_error:
             raise self.institution_error
-        return {"institution_id": institution_id, "name": "Test Bank", "logo": TINY_PNG_B64,
+        return {"institution_id": institution_id, "name": "Test Bank",
+                "logo": self.institution_logo,
                 "primary_color": "#117ACA", "url": "https://bank.example"}
 
     def get_accounts(self, access_token):

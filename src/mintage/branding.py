@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 from sqlalchemy import Engine
 
+from mintage import site_icon
 from mintage.clock import iso, parse_iso
 from mintage.plaid_gateway import PlaidError
 from mintage.store import repo
@@ -57,6 +58,11 @@ def refresh_branding(engine: Engine, gateway, item_id: int, now: datetime) -> bo
         log.info("no institution metadata", extra={"event": "branding", "item_id": item_id,
                                                    "error_code": code})
         fetched = None
+    if fetched is not None and fetched[0] is None and fetched[2]:
+        # Plaid has no logo for this bank: try the icon its own website declares.
+        icon = site_icon.fetch_site_icon(fetched[2])
+        # Neither source had one this time: keep whatever logo we already had.
+        fetched = (icon or item.logo_png_b64, fetched[1], fetched[2])
     with engine.begin() as conn:
         if fetched is None:
             repo.stamp_branding_checked(conn, item_id, iso(now))

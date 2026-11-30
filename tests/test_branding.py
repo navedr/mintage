@@ -107,3 +107,36 @@ def test_failed_recheck_preserves_good_branding(engine, cipher):
         assert repo.item_branding(c)[item_id] == {
             "logo_png_b64": TINY_PNG_B64, "brand_color": "#117ACA"}
     assert branding.refresh_branding(engine, gateway, item_id, later + timedelta(days=1)) is False
+
+
+def test_no_plaid_logo_uses_the_bank_site_icon(engine, cipher, monkeypatch):
+    gateway = FakeGateway()
+    gateway.institution_logo = None
+    asked = []
+    monkeypatch.setattr("mintage.site_icon.fetch_site_icon",
+                        lambda url, **kw: asked.append(url) or "SITEICON")
+    item_id = seed_item(engine, cipher)
+    assert branding.refresh_branding(engine, gateway, item_id, NOW) is True
+    assert asked == ["https://bank.example"]
+    with engine.connect() as c:
+        assert repo.item_branding(c)[item_id]["logo_png_b64"] == "SITEICON"
+
+
+def test_plaid_logo_wins_and_site_is_not_fetched(engine, cipher, monkeypatch):
+    asked = []
+    monkeypatch.setattr("mintage.site_icon.fetch_site_icon", lambda url, **kw: asked.append(url))
+    item_id = seed_item(engine, cipher)
+    branding.refresh_branding(engine, FakeGateway(), item_id, NOW)
+    assert asked == []
+
+
+def test_no_logo_anywhere_keeps_the_previous_one(engine, cipher, monkeypatch):
+    gateway = FakeGateway()
+    monkeypatch.setattr("mintage.site_icon.fetch_site_icon", lambda url, **kw: "OLDICON")
+    gateway.institution_logo = None
+    item_id = seed_item(engine, cipher)
+    branding.refresh_branding(engine, gateway, item_id, NOW)
+    monkeypatch.setattr("mintage.site_icon.fetch_site_icon", lambda url, **kw: None)
+    branding.refresh_branding(engine, gateway, item_id, NOW + timedelta(days=31))
+    with engine.connect() as c:
+        assert repo.item_branding(c)[item_id]["logo_png_b64"] == "OLDICON"

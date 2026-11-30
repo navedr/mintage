@@ -40,3 +40,9 @@ def engine(tmp_path):
 @pytest.fixture
 def cipher(settings):
     return TokenCipher(settings.token_encryption_key)
+
+
+@pytest.fixture(autouse=True)
+def no_site_icon_downloads(monkeypatch):
+    """Tests never reach the network for bank site icons; tests that need one patch it again."""
+    monkeypatch.setattr("mintage.site_icon.fetch_site_icon", lambda url, **kw: None)
