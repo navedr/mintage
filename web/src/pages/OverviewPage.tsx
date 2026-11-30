@@ -5,9 +5,11 @@ import { PeriodPicker } from "@/components/PeriodPicker";
 import { AccountsPanel } from "@/components/overview/AccountsPanel";
 import { BalancesPanel } from "@/components/overview/BalancesPanel";
 import { CashFlowPanel } from "@/components/overview/CashFlowPanel";
+import { NetWorthPanel } from "@/components/overview/NetWorthPanel";
 import { PortfolioPanel } from "@/components/overview/PortfolioPanel";
 import { CurrencyNote } from "@/components/overview/shared";
 import { SpendingPanel } from "@/components/overview/SpendingPanel";
+import { WorthALookPanel } from "@/components/overview/WorthALookPanel";
 import { useOverview } from "@/hooks/useAdmin";
 import { api } from "@/lib/api";
 import { shortDate } from "@/lib/format";
@@ -73,7 +75,9 @@ export function OverviewPage() {
       {header}
       <CurrencyNote others={rest.map((c) => c.currency)} className="-mt-5 mb-8" />
       <div className="space-y-16">
+        <NetWorthPanel />
         <CashFlowPanel block={main} periodStart={start} />
+        <WorthALookPanel />
         <SpendingPanel block={main} />
         <AccountsPanel block={main} period={period} />
         <BalancesPanel balances={d.balances} />

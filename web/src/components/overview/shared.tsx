@@ -92,3 +92,19 @@ export function useReducedMotion(): boolean {
 }
 
 export const linkCls = "font-medium underline-offset-4 hover:text-treasury hover:underline";
+
+/** "$12.3K": short axis labels. */
+export function compactMoney(cents: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency", currency, notation: "compact", maximumFractionDigits: 1,
+    }).format(cents / 100);
+  } catch {
+    return String(Math.round(cents / 100));
+  }
+}
+
+/** A small colour key for a chart series. */
+export function Swatch({ color }: { color: string }) {
+  return <span aria-hidden className="inline-block size-2.5 rounded-[2px]" style={{ background: color }} />;
+}

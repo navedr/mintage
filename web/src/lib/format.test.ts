@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialsColor, money, shortDateTime, signedMoney, txnCategory } from "./format";
+import { cadenceLabel, initialsColor, longDate, money, shortDateTime, signedMoney, txnCategory } from "./format";
 
 describe("initialsColor", () => {
   it("uses white on a dark brand colour", () => {
@@ -61,5 +61,19 @@ describe("txnCategory", () => {
     expect(txnCategory("GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE")).toBe("General merchandise");
     expect(txnCategory("TRAVEL", null)).toBe("Travel");
     expect(txnCategory(null, null)).toBe("");
+  });
+});
+
+describe("cadenceLabel and longDate", () => {
+  it("names every cadence in plain words", () => {
+    expect(cadenceLabel("weekly")).toBe("Weekly");
+    expect(cadenceLabel("biweekly")).toBe("Every 2 weeks");
+    expect(cadenceLabel("twice_monthly")).toBe("Twice a month");
+    expect(cadenceLabel("monthly")).toBe("Monthly");
+    expect(cadenceLabel("quarterly")).toBe("Every 3 months");
+    expect(cadenceLabel("yearly")).toBe("Yearly");
+  });
+  it("formats a date with its year", () => {
+    expect(longDate("2026-09-04")).toBe("Sep 4, 2026");
   });
 });

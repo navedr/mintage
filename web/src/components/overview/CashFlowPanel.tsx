@@ -4,7 +4,7 @@ import {
 import { money, signedMoney } from "@/lib/format";
 import type { CashFlowMonth, CurrencyBlock } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { Empty, Figure, Panel, useReducedMotion } from "./shared";
+import { Empty, Figure, Panel, Swatch, compactMoney, useReducedMotion } from "./shared";
 
 const monthShort = new Intl.DateTimeFormat("en", { month: "short" });
 const monthLong = new Intl.DateTimeFormat("en", { month: "long", year: "numeric" });
@@ -15,20 +15,6 @@ function monthDate(ym: string): Date {
 }
 
 type Row = { month: string; label: string; full: string; out: number; in: number; inPeriod: boolean };
-
-function compact(cents: number, currency: string): string {
-  try {
-    return new Intl.NumberFormat("en-US", {
-      style: "currency", currency, notation: "compact", maximumFractionDigits: 1,
-    }).format(cents / 100);
-  } catch {
-    return String(Math.round(cents / 100));
-  }
-}
-
-function Swatch({ color }: { color: string }) {
-  return <span aria-hidden className="inline-block size-2.5 rounded-[2px]" style={{ background: color }} />;
-}
 
 function ChartTooltip({ active, payload, currency }: {
   active?: boolean; payload?: { payload: Row }[]; currency: string;
@@ -106,7 +92,7 @@ export function CashFlowPanel({ block, periodStart }: { block?: CurrencyBlock; p
                      minTickGap={4} />
               <YAxis tickLine={false} axisLine={false} width={52}
                      tick={{ fill: "var(--muted-ink)", fontSize: 12 }}
-                     tickFormatter={(v: number) => compact(v, cur)} />
+                     tickFormatter={(v: number) => compactMoney(v, cur)} />
               <Tooltip cursor={{ fill: "var(--wash)" }} isAnimationActive={!reduced}
                        content={(p) => (
                          <ChartTooltip active={p.active}

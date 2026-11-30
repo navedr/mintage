@@ -62,6 +62,12 @@ const dashboard: Dashboard = {
 function renderPage(ov: Overview = overview, url = "/dashboard") {
   vi.spyOn(apiModule.api, "overview").mockResolvedValue(ov);
   const dash = vi.spyOn(apiModule.api, "dashboard").mockResolvedValue(dashboard);
+  vi.spyOn(apiModule.api, "netWorth").mockResolvedValue({
+    currency: "USD", other_currencies: [], first_snapshot: "2026-11-01",
+    points: [{ date: "2026-11-29", cash_minus_debts_cents: 1250000, net_worth_cents: 10250000,
+               estimated: false }],
+  });
+  vi.spyOn(apiModule.api, "alerts").mockResolvedValue({ items: [], dismissed_count: 0 });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -114,6 +120,14 @@ describe("OverviewPage", () => {
     expect(within(portfolio).getByText("Mutual fund")).toBeInTheDocument();
 
     expect(screen.getByText("Amounts in EUR aren't included.")).toBeInTheDocument();
+  });
+
+  it("puts net worth first and worth a look right after cash flow", async () => {
+    renderPage();
+    await screen.findByRole("region", { name: "Cash flow" });
+    expect(await screen.findByText("Nothing unusual in the last 30 days.")).toBeInTheDocument();
+    const names = screen.getAllByRole("region").map((r) => r.getAttribute("aria-labelledby"));
+    expect(names.slice(0, 4)).toEqual(["net-worth", "cash-flow", "worth-a-look", "spending"]);
   });
 
   it("points to Banks when no bank is linked", async () => {

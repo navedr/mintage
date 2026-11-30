@@ -15,3 +15,13 @@ describe("MerchantLink", () => {
     expect(link).toHaveClass("extra");
   });
 });
+
+describe("MerchantLink placeholder", () => {
+  it("doesn't link the UNKNOWN placeholder key", () => {
+    render(
+      <MemoryRouter><MerchantLink name="UNKNOWN" /></MemoryRouter>,
+    );
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.getByText("Unknown merchant")).toBeInTheDocument();
+  });
+});

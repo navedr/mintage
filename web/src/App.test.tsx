@@ -1,11 +1,22 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as apiModule from "@/lib/api";
 import { AppRoutes } from "./App";
 
 function renderAt(url: string) {
-  render(<MemoryRouter initialEntries={[url]}><AppRoutes /></MemoryRouter>);
+  // Pages that fetch stay loading: these tests only check routing and the page title.
+  vi.spyOn(apiModule.api, "recurring").mockReturnValue(new Promise(() => {}));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[url]}><AppRoutes /></MemoryRouter>
+    </QueryClientProvider>,
+  );
 }
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("insights routes", () => {
   it.each([

@@ -183,7 +183,7 @@ export interface NetWorth {
   points: NetWorthPoint[];
 }
 
-export type Cadence = "weekly" | "biweekly" | "monthly" | "quarterly" | "yearly";
+export type Cadence = "weekly" | "biweekly" | "twice_monthly" | "monthly" | "quarterly" | "yearly";
 export interface RecurringItem {
   merchant: string;
   direction: "out" | "in";

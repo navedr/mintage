@@ -1,3 +1,4 @@
+import type { Cadence } from "./types";
 /** Two-letter mark for a bank without a logo ("Bank of America" -> "BA"). */
 export function initials(name: string): string {
   const words = name.split(/\s+/).filter((w) => w && w.toLowerCase() !== "of");
@@ -148,4 +149,27 @@ export function shortDate(ymd: string): string {
   const [y, m, d] = ymd.split("-").map(Number);
   if (!y || !m || !d) return ymd;
   return txnDayFmt.format(new Date(y, m - 1, d));
+}
+
+const longDayFmt = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" });
+
+/** "2026-09-04" -> "Sep 4, 2026" (local date, no timezone drift). */
+export function longDate(ymd: string): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  if (!y || !m || !d) return ymd;
+  return longDayFmt.format(new Date(y, m - 1, d));
+}
+
+const CADENCE_TEXT: Record<Cadence, string> = {
+  weekly: "Weekly",
+  biweekly: "Every 2 weeks",
+  twice_monthly: "Twice a month",
+  monthly: "Monthly",
+  quarterly: "Every 3 months",
+  yearly: "Yearly",
+};
+
+/** How often a recurring charge repeats, in plain words. */
+export function cadenceLabel(cadence: Cadence): string {
+  return CADENCE_TEXT[cadence] ?? humanize(cadence);
 }
