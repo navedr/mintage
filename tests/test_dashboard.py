@@ -120,3 +120,11 @@ def test_hidden_accounts_are_left_out(engine, cipher):
         d = build_dashboard(c, date(2026, 11, 1), date(2026, 11, 30), SpendingRules())
         assert queries.account_flows(c, date(2026, 11, 1), date(2026, 11, 30)) == []
     assert d["currencies"] == [] and d["balances"]["groups"] == []
+
+
+def test_missing_currency_counts_as_usd(engine, cipher):
+    seed(engine, cipher, [plaid_txn(date=date(2026, 11, 3), iso_currency_code=None)])
+    with engine.connect() as c:
+        d = build_dashboard(c, date(2026, 11, 1), date(2026, 11, 30), SpendingRules())
+    assert [s["currency"] for s in d["currencies"]] == ["USD"]
+    assert d["currencies"][0]["accounts"][0]["out_cents"] == 4210

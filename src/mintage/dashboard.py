@@ -30,7 +30,8 @@ def _months(start: date, end: date) -> list[str]:
 
 
 def _by_currency(rows: list[dict]) -> dict:
-    return {r["currency"]: r for r in rows}
+    # A transaction without a currency code is treated as USD, matching balances and portfolio.
+    return {r["currency"] or "USD": r for r in rows}
 
 
 def _main_currency(currencies: list[str | None]) -> tuple[str, list[str]]:
@@ -56,7 +57,7 @@ def _currency_sections(conn: Connection, start: date, end: date,
     in_m = _summ(conn, rules, window, end, group_by="month", direction="in")
     flows: dict = defaultdict(list)
     for f in queries.account_flows(conn, start, end):
-        flows[f.pop("currency")].append(f)
+        flows[f.pop("currency") or "USD"].append(f)
     counts = Counter()
     for cur, fs in flows.items():
         counts[cur] += sum(f["count"] for f in fs)
