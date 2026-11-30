@@ -8,6 +8,9 @@ import { AppRoutes } from "./App";
 function renderAt(url: string) {
   // Pages that fetch stay loading: these tests only check routing and the page title.
   vi.spyOn(apiModule.api, "recurring").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(apiModule.api, "spending").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(apiModule.api, "spendingCategory").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(apiModule.api, "merchant").mockReturnValue(new Promise(() => {}));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>

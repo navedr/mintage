@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPeriodKey, periodRange } from "./period";
+import { isPeriodKey, periodRange, withPeriod } from "./period";
 
 const today = new Date(2026, 10, 30); // Nov 30 2026, local
 
@@ -17,5 +17,14 @@ describe("periodRange", () => {
     expect(isPeriodKey("12m")).toBe(true);
     expect(isPeriodKey("week")).toBe(false);
     expect(isPeriodKey(null)).toBe(false);
+  });
+});
+
+describe("withPeriod", () => {
+  it("adds the period only when it isn't the default", () => {
+    expect(withPeriod("/spending", "3m")).toBe("/spending");
+    expect(withPeriod("/spending", "12m")).toBe("/spending?period=12m");
+    expect(withPeriod("/transactions", "ytd", { category: "TRAVEL" }))
+      .toBe("/transactions?category=TRAVEL&period=ytd");
   });
 });

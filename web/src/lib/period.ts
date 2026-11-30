@@ -27,3 +27,11 @@ export function periodRange(key: PeriodKey, today: Date = new Date()): { start: 
 export function isPeriodKey(v: string | null): v is PeriodKey {
   return PERIODS.some((p) => p.key === v);
 }
+
+/** `path` with a query string; the default period is left out, like the pages' own URLs. */
+export function withPeriod(path: string, period: PeriodKey, extra: Record<string, string> = {}): string {
+  const sp = new URLSearchParams(extra);
+  if (period !== DEFAULT_PERIOD) sp.set("period", period);
+  const qs = sp.toString();
+  return qs ? `${path}?${qs}` : path;
+}

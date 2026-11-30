@@ -173,3 +173,14 @@ const CADENCE_TEXT: Record<Cadence, string> = {
 export function cadenceLabel(cadence: Cadence): string {
   return CADENCE_TEXT[cadence] ?? humanize(cadence);
 }
+
+/**
+ * A Plaid detailed category inside its primary group: "Groceries", "Other" for the catch-all
+ * buckets, and "No sub-category" when only the primary is known.
+ */
+export function subcategoryLabel(primary: string, detailed: string): string {
+  if (detailed === primary) return "No sub-category";
+  const rest = detailed.startsWith(`${primary}_`) ? detailed.slice(primary.length + 1) : detailed;
+  if (rest.startsWith("OTHER")) return "Other";
+  return humanize(rest);
+}

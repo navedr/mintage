@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cadenceLabel, initialsColor, longDate, money, shortDateTime, signedMoney, txnCategory } from "./format";
+import { cadenceLabel, initialsColor, longDate, money, shortDateTime, signedMoney, subcategoryLabel, txnCategory } from "./format";
 
 describe("initialsColor", () => {
   it("uses white on a dark brand colour", () => {
@@ -75,5 +75,14 @@ describe("cadenceLabel and longDate", () => {
   });
   it("formats a date with its year", () => {
     expect(longDate("2026-09-04")).toBe("Sep 4, 2026");
+  });
+});
+
+describe("subcategoryLabel", () => {
+  it("drops the primary prefix and names the catch-alls", () => {
+    expect(subcategoryLabel("FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES")).toBe("Groceries");
+    expect(subcategoryLabel("FOOD_AND_DRINK", "FOOD_AND_DRINK_OTHER_FOOD_AND_DRINK")).toBe("Other");
+    expect(subcategoryLabel("FOOD_AND_DRINK", "FOOD_AND_DRINK")).toBe("No sub-category");
+    expect(subcategoryLabel("UNCATEGORIZED", "UNCATEGORIZED")).toBe("No sub-category");
   });
 });

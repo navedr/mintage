@@ -118,4 +118,39 @@ describe("TransactionsPage", () => {
     expect(await screen.findByText("Nothing matches “zzz”.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Clear search" })).toBeInTheDocument();
   });
+
+  it("filters by an exact merchant from the URL and lets you remove the filter", async () => {
+    const spy = vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 1, rows: [txn(1)] });
+    renderPage("/transactions?merchant=Trader%20Joe's");
+    const chip = await screen.findByRole("group", { name: "Filters" });
+    expect(within(chip).getByText("Trader Joe's")).toBeInTheDocument();
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ merchant: "Trader Joe's" }));
+    await userEvent.click(within(chip).getByRole("button", { name: "Remove merchant filter: Trader Joe's" }));
+    expect(screen.queryByRole("group", { name: "Filters" })).not.toBeInTheDocument();
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ merchant: "" }));
+  });
+
+  it("filters by a category from the URL, labelled in plain words", async () => {
+    const spy = vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 1, rows: [txn(1)] });
+    renderPage("/transactions?category=FOOD_AND_DRINK&period=12m");
+    const chip = await screen.findByRole("group", { name: "Filters" });
+    expect(within(chip).getByText("Food and drink")).toBeInTheDocument();
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ category: "FOOD_AND_DRINK" }));
+    expect(within(chip).getByRole("button", { name: "Remove category filter: Food and drink" }))
+      .toBeInTheDocument();
+  });
+
+  it("ignores a category that isn't a category code", async () => {
+    const spy = vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 1, rows: [txn(1)] });
+    renderPage("/transactions?category=food");
+    await screen.findByText("1 transaction");
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ category: "" }));
+    expect(screen.queryByRole("group", { name: "Filters" })).not.toBeInTheDocument();
+  });
+
+  it("says nothing matches the filter when a filtered list is empty", async () => {
+    vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 0, rows: [] });
+    renderPage("/transactions?merchant=Gone");
+    expect(await screen.findByText("No transactions from this merchant in this period.")).toBeInTheDocument();
+  });
 });

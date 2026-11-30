@@ -108,3 +108,16 @@ export function compactMoney(cents: number, currency: string): string {
 export function Swatch({ color }: { color: string }) {
   return <span aria-hidden className="inline-block size-2.5 rounded-[2px]" style={{ background: color }} />;
 }
+
+const monthShortFmt = new Intl.DateTimeFormat("en", { month: "short" });
+const monthLongFmt = new Intl.DateTimeFormat("en", { month: "long", year: "numeric" });
+
+function monthDate(ym: string): Date {
+  const [y, m] = ym.split("-").map(Number);
+  return new Date(y, (m || 1) - 1, 1);
+}
+
+/** "2026-01" -> "Jan" (axis ticks). */
+export const monthTick = (ym: string) => monthShortFmt.format(monthDate(ym));
+/** "2026-01" -> "January 2026" (tooltips and tables). */
+export const monthFull = (ym: string) => monthLongFmt.format(monthDate(ym));
