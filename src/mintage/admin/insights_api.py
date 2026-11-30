@@ -87,3 +87,11 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
             return json_error(400, "Choose a range of 3m, 1y or 2y.")
         with deps.engine.connect() as conn:
             return JSONResponse(rows.net_worth(conn, deps.clock().date(), range_key))
+
+    @mcp.custom_route("/admin/api/recurring", methods=["GET"])
+    async def recurring_charges(request: Request):
+        guard = api_guard(deps, request, mutate=False)
+        if isinstance(guard, JSONResponse):
+            return guard
+        with deps.engine.connect() as conn:
+            return JSONResponse(rows.recurring_summary(conn, deps.clock().date()))

@@ -314,6 +314,48 @@ def net_worth_history_impl(conn: Connection, now: datetime, *, range_key: str = 
     }
 
 
+CADENCE_LABELS = {"weekly": "weekly", "biweekly": "every 2 weeks", "monthly": "monthly",
+                  "quarterly": "quarterly", "yearly": "yearly"}
+
+
+def _recurring_item(it: dict) -> dict:
+    sign = -1 if it["direction"] == "out" else 1
+    change = it["price_change_cents"]
+    return {
+        "merchant": it["merchant"], "direction": it["direction"], "category": it["category"],
+        "cadence": CADENCE_LABELS[it["cadence"]],
+        "typical_amount": format_signed(sign * it["typical_cents"]),
+        "monthly_equivalent": format_signed(sign * it["monthly_cents"]),
+        "last_date": it["last_date"], "last_amount": format_signed(sign * it["last_cents"]),
+        "next_expected": it["next_date"], "status": it["status"],
+        "price_change": None if change is None else format_signed(change),
+        "accounts": [_acct_label(x["name"], x["mask"]) for x in it["accounts"]],
+        "occurrences": it["count"],
+    }
+
+
+def recurring_charges_impl(conn: Connection, now: datetime, *, include_income: bool = False,
+                           include_stopped: bool = False) -> dict:
+    summary = rows.recurring_summary(conn, now.date())
+    out = {
+        "currency": summary["currency"],
+        "other_currencies": summary["other_currencies"],
+        "monthly_total": format_signed(-summary["monthly_out_cents"]),
+        "amounts_are": ("signed like transactions (charges negative, income positive);"
+                        " monthly_equivalent converts each cadence to a monthly amount;"
+                        " price_change is how much the latest charge moved from the one before"
+                        " (positive = costs more)"),
+        "detection": ("Last 13 months of posted transactions by merchant: at least 3"
+                      " occurrences at a regular cadence with amounts within 20% of typical."),
+        "charges": [_recurring_item(it) for it in summary["out"]],
+    }
+    if include_income:
+        out["income"] = [_recurring_item(it) for it in summary["income"]]
+    if include_stopped:
+        out["stopped"] = [_recurring_item(it) for it in summary["stopped"]]
+    return {**out, **_envelope(conn, now)}
+
+
 RO = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
                      openWorldHint=False)
 
@@ -401,3 +443,12 @@ def register_tools(mcp: FastMCP, engine: Engine,
         " net worth is null." + NOTES))
     def net_worth_history(range: Literal["3m", "1y", "2y"] = "1y") -> dict:
         return run(net_worth_history_impl, range_key=range)
+
+    @mcp.tool(annotations=RO, description=(
+        "Recurring charges and subscriptions detected from the last 13 months of transactions"
+        " (merchant, cadence, typical and monthly-equivalent amount, next expected date, price"
+        " changes), main currency only. include_income adds recurring money in (paychecks,"
+        " interest); include_stopped adds ones that seem to have stopped." + NOTES))
+    def recurring_charges(include_income: bool = False, include_stopped: bool = False) -> dict:
+        return run(recurring_charges_impl, include_income=include_income,
+                   include_stopped=include_stopped)

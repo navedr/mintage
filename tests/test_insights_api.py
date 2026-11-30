@@ -97,7 +97,7 @@ def test_transactions_filters(ctx, engine):
 def test_insights_endpoints_require_session(ctx):
     client, _ = ctx
     client.cookies.clear()
-    for path in ("net-worth",):
+    for path in ("net-worth", "recurring"):
         assert client.get(f"/admin/api/{path}").status_code == 401
 
 
@@ -122,3 +122,35 @@ def test_net_worth_rejects_bad_range(ctx, value):
     client, _ = ctx
     r = client.get(f"/admin/api/net-worth?range={value}")
     assert r.status_code == 400 and " " in r.json()["error"]
+
+
+def add_txns(engine, txns, accounts=None):
+    with engine.begin() as c:
+        item_id = repo.list_items(c)[0].id
+        repo.apply_sync(c, item_id=item_id, accounts=accounts or [plaid_account()], added=txns,
+                        modified=[], removed=[], cursor="c", now=NOW)
+
+
+def netflix(month, amount=15.99, **kw):
+    return plaid_txn(**{"transaction_id": f"nf-{month}", "date": date(2026, month, 5),
+                        "amount": amount, "merchant_name": "Netflix", **kw})
+
+
+def test_recurring(ctx, engine):
+    client, deps = ctx
+    add_txns(engine, [netflix(m) for m in range(1, 12)]
+             + [plaid_txn(transaction_id=f"pay-{m}", date=date(2026, m, 1), amount=-2500.0,
+                          merchant_name=None, name="ACME PAYROLL") for m in range(1, 12)]
+             + [netflix(m, transaction_id=f"hidden-{m}", account_id="acc-2",
+                        merchant_name="Hulu") for m in range(1, 12)])
+    with engine.begin() as c:
+        repo.set_account_hidden(c, "acc-2", True)
+    body = client.get("/admin/api/recurring").json()
+    assert set(body) == {"currency", "other_currencies", "monthly_out_cents", "out", "income",
+                         "stopped"}
+    assert [i["merchant"] for i in body["out"]] == ["Netflix"]
+    assert body["monthly_out_cents"] == 1599
+    assert body["out"][0]["next_date"] == "2026-12-05"
+    assert [i["merchant"] for i in body["income"]] == ["ACME PAYROLL"]
+    assert body["stopped"] == []
+    assert deps.gateway.calls == []

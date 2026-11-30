@@ -1,0 +1,120 @@
+"""Recurring charges and income detected from transaction history. Pure: rows in, dicts out."""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from datetime import date, timedelta
+from statistics import median
+
+from mintage.dashboard import main_currency
+
+# cadence -> (nominal days, tolerance in days)
+CADENCES = {
+    "weekly": (7, 2), "biweekly": (14, 3), "monthly": (30, 5), "quarterly": (91, 10),
+    "yearly": (365, 20),
+}
+MONTHLY_FACTOR = {"weekly": 52 / 12, "biweekly": 26 / 12, "monthly": 1.0,
+                  "quarterly": 1 / 3, "yearly": 1 / 12}
+MIN_OCCURRENCES = 3
+MIN_GAP_FIT = 0.7
+AMOUNT_TOLERANCE = 0.2
+ACTIVE_FACTOR = 1.5
+STOPPED_GRACE_DAYS = 90
+PRICE_CHANGE_PCT = 0.05
+PRICE_CHANGE_MIN_CENTS = 100
+WINDOW_MONTHS = 13
+
+
+def months_back(today: date, months: int) -> date:
+    """The same day `months` calendar months earlier (clamped to the month's last day)."""
+    total = today.year * 12 + today.month - 1 - months
+    y, m = divmod(total, 12)
+    m += 1
+    nxt = date(y + (m == 12), m % 12 + 1, 1)
+    return date(y, m, min(today.day, (nxt - timedelta(days=1)).day))
+
+
+def _cadence(gaps: list[int]) -> str | None:
+    mid = median(gaps)
+    for name, (nominal, tol) in CADENCES.items():
+        if abs(mid - nominal) <= tol:
+            fit = sum(1 for g in gaps if abs(g - nominal) <= tol)
+            return name if fit / len(gaps) >= MIN_GAP_FIT else None
+    return None
+
+
+def _item(key: tuple, txns: list[dict], today: date) -> dict | None:
+    merchant, direction, currency = key
+    txns = sorted(txns, key=lambda r: (r["date"], r["id"]))
+    dates = sorted({r["date"] for r in txns})
+    if len(dates) < MIN_OCCURRENCES:
+        return None
+    gaps = [(b - a).days for a, b in zip(dates, dates[1:], strict=False)]
+    cadence = _cadence(gaps)
+    if cadence is None:
+        return None
+    amounts = [abs(r["amount_cents"]) for r in txns]
+    typical = median(amounts)
+    if any(abs(x - typical) > AMOUNT_TOLERANCE * typical for x in amounts):
+        return None
+
+    nominal = CADENCES[cadence][0]
+    last_date = dates[-1]
+    next_date = last_date + timedelta(days=nominal)
+    since_last = (today - last_date).days
+    if since_last <= ACTIVE_FACTOR * nominal:
+        status = "active"
+    elif today <= next_date + timedelta(days=STOPPED_GRACE_DAYS):
+        status = "stopped"
+    else:
+        return None
+
+    last, previous = txns[-1], txns[-2]
+    last_cents, prev_cents = abs(last["amount_cents"]), abs(previous["amount_cents"])
+    delta = last_cents - prev_cents
+    change = (delta if abs(delta) >= PRICE_CHANGE_PCT * prev_cents
+              and abs(delta) >= PRICE_CHANGE_MIN_CENTS else None)
+    categories = Counter(r["category_primary"] for r in txns if r["category_primary"])
+    accounts: dict[str, dict] = {}
+    for r in reversed(txns):  # most recently used first
+        accounts.setdefault(r["account_id"], {"account_id": r["account_id"],
+                                              "name": r["account_name"],
+                                              "mask": r["account_mask"]})
+    typical_cents = round(typical)
+    return {
+        "merchant": merchant, "direction": direction, "currency": currency,
+        "category": categories.most_common(1)[0][0] if categories else None,
+        "cadence": cadence, "typical_cents": typical_cents,
+        "monthly_cents": round(typical_cents * MONTHLY_FACTOR[cadence]),
+        "last_date": last_date.isoformat(), "last_cents": last_cents,
+        "previous_cents": prev_cents, "next_date": next_date.isoformat(), "status": status,
+        "price_change_cents": change, "accounts": list(accounts.values()),
+        "count": len(txns), "last_transaction_id": last["id"],
+    }
+
+
+def detect(txns: list[dict], today: date) -> list[dict]:
+    """Recurring outflows and inflows among non-pending transactions (callers pass the last
+    13 months). A missing currency is treated as USD."""
+    groups: dict[tuple, list[dict]] = defaultdict(list)
+    for r in txns:
+        if not r["merchant"] or r["amount_cents"] == 0:
+            continue
+        direction = "out" if r["amount_cents"] > 0 else "in"
+        groups[(r["merchant"], direction, r["currency"] or "USD")].append(r)
+    items = [it for key, rows in groups.items() if (it := _item(key, rows, today))]
+    items.sort(key=lambda it: (-it["monthly_cents"], it["merchant"], it["direction"]))
+    return items
+
+
+def summarize(items: list[dict], txns: list[dict]) -> dict:
+    """The Recurring page: main currency only, lists sorted by monthly cost."""
+    currency, _ = main_currency([r["currency"] for r in txns])
+    others = sorted({it["currency"] for it in items} - {currency})
+    mine = [it for it in items if it["currency"] == currency]
+    out = [it for it in mine if it["status"] == "active" and it["direction"] == "out"]
+    income = [it for it in mine if it["status"] == "active" and it["direction"] == "in"]
+    stopped = [it for it in mine if it["status"] == "stopped"]
+    return {"currency": currency, "other_currencies": others,
+            "monthly_out_cents": sum(it["monthly_cents"] for it in out),
+            "out": out, "income": income, "stopped": stopped}

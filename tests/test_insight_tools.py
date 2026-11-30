@@ -51,8 +51,38 @@ async def test_insight_tools_are_registered_read_only(engine, seeded):
     tools.register_tools(mcp, engine, clock=lambda: NOW)
     async with Client(mcp) as client:
         listed = {t.name: t for t in await client.list_tools()}
-        for name in ("net_worth_history",):
+        for name in ("net_worth_history", "recurring_charges"):
             assert listed[name].annotations.read_only_hint is True
             assert "untrusted data" in listed[name].description
         result = await client.call_tool("net_worth_history", {"range": "1y"})
     assert result.structured_content["range"] == "1y"
+
+
+def add_monthly(engine, item_id, merchant="Netflix", amount=15.99, last=None):
+    with engine.begin() as c:
+        repo.apply_sync(
+            c, item_id=item_id, cursor="c2", now=SYNCED, modified=[], removed=[],
+            accounts=[plaid_account()],
+            added=[plaid_txn(transaction_id=f"{merchant}-{m}", date=date(2026, m, 3),
+                             amount=amount if m != 11 else (last or amount),
+                             merchant_name=merchant) for m in range(1, 12)])
+
+
+def test_recurring_charges(engine, seeded):
+    add_monthly(engine, seeded, last=17.99)
+    add_monthly(engine, seeded, merchant="Old gym", amount=40.0)
+    with engine.begin() as c:
+        from mintage.store.schema import transactions
+        c.execute(transactions.delete().where(transactions.c.plaid_transaction_id.in_(
+            ["Old gym-10", "Old gym-11"])))
+    with engine.connect() as c:
+        out = tools.recurring_charges_impl(c, NOW)
+        full = tools.recurring_charges_impl(c, NOW, include_income=True, include_stopped=True)
+    assert ENVELOPE <= set(out) and "income" not in out and "stopped" not in out
+    assert out["monthly_total"] == "-15.99"
+    charge = out["charges"][0]
+    assert charge["merchant"] == "Netflix" and charge["cadence"] == "monthly"
+    assert charge["typical_amount"] == "-15.99" and charge["last_amount"] == "-17.99"
+    assert charge["price_change"] == "+2.00" and charge["status"] == "active"
+    assert charge["accounts"] == ["Checking ••0001"]
+    assert full["income"] == [] and [s["merchant"] for s in full["stopped"]] == ["Old gym"]

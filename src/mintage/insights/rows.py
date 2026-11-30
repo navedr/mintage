@@ -8,7 +8,7 @@ from datetime import date, timedelta
 
 from sqlalchemy import Connection, func, select
 
-from mintage.insights import networth
+from mintage.insights import networth, recurring
 from mintage.store.queries import _visible_account_conds
 from mintage.store.schema import accounts as a
 from mintage.store.schema import balance_snapshots as bs
@@ -73,3 +73,30 @@ def net_worth(conn: Connection, today: date, range_key: str) -> dict:
     return networth.build_net_worth(
         visible_accounts_rows(conn), snapshot_rows(conn, date.min), daily_flows(conn, start),
         oldest_txn_dates(conn), today, range_days)
+
+
+def txn_rows(conn: Connection, since: date) -> list[dict]:
+    rows = conn.execute(
+        select(t.c.plaid_transaction_id, t.c.date, t.c.amount_cents, t.c.currency,
+               func.coalesce(t.c.merchant_name, t.c.name).label("merchant"),
+               t.c.category_primary, t.c.category_detailed, t.c.account_id,
+               a.c.name.label("account_name"), a.c.mask.label("account_mask"))
+        .select_from(_TXNS).where(*_txn_conds(since))
+        .order_by(t.c.date, t.c.plaid_transaction_id)
+    ).all()
+    return [{"id": r.plaid_transaction_id, "date": date.fromisoformat(r.date),
+             "amount_cents": int(r.amount_cents), "currency": r.currency,
+             "merchant": r.merchant, "category_primary": r.category_primary,
+             "category_detailed": r.category_detailed, "account_id": r.account_id,
+             "account_name": r.account_name, "account_mask": r.account_mask} for r in rows]
+
+
+def recurring_items(conn: Connection, today: date) -> tuple[list[dict], list[dict]]:
+    """(detected items, the 13 months of transactions they came from)."""
+    txns = txn_rows(conn, recurring.months_back(today, recurring.WINDOW_MONTHS))
+    return recurring.detect(txns, today), txns
+
+
+def recurring_summary(conn: Connection, today: date) -> dict:
+    items, txns = recurring_items(conn, today)
+    return recurring.summarize(items, txns)
