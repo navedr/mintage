@@ -53,6 +53,17 @@ accounts = Table(
     Column("hidden", Boolean, nullable=False, default=False),
 )
 
+balance_snapshots = Table(
+    "balance_snapshots", metadata,
+    Column("account_id", String, ForeignKey("accounts.plaid_account_id"), primary_key=True),
+    Column("date", String(10), primary_key=True),      # UTC day of the sync, YYYY-MM-DD
+    Column("current_cents", Integer),
+    Column("available_cents", Integer),
+    Column("limit_cents", Integer),
+    Column("currency", String),
+    Column("captured_at", String, nullable=False),     # ISO timestamp of the sync that wrote it
+)
+
 transactions = Table(
     "transactions", metadata,
     Column("plaid_transaction_id", String, primary_key=True),

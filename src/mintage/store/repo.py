@@ -7,9 +7,9 @@ from sqlalchemy import Connection, Row, RowMapping, case, delete, select, update
 from mintage.money import to_cents, to_decimal_str
 from mintage.store import dialect
 from mintage.store.schema import accounts as accounts_t
+from mintage.store.schema import balance_snapshots, items, meta, sync_runs, transactions
 from mintage.store.schema import holdings as holdings_t
 from mintage.store.schema import investment_transactions as inv_txns_t
-from mintage.store.schema import items, meta, sync_runs, transactions
 from mintage.store.schema import securities as securities_t
 
 TRIAL_KEY = "trial_items_created"
@@ -120,6 +120,18 @@ def _account_row(item_id: int, a: dict, now: str) -> dict:
     }
 
 
+def _snapshot_row(account_row: dict, now: str) -> dict:
+    return {
+        "account_id": account_row["plaid_account_id"],
+        "date": now[:10],
+        "current_cents": account_row["balance_current_cents"],
+        "available_cents": account_row["balance_available_cents"],
+        "limit_cents": account_row["balance_limit_cents"],
+        "currency": account_row["currency"],
+        "captured_at": now,
+    }
+
+
 def _txn_row(t: dict) -> dict:
     pfc = t.get("personal_finance_category") or {}
     return {
@@ -212,9 +224,12 @@ def apply_investments(conn: Connection, *, item_id: int, accounts: list[dict],
 
 def apply_sync(conn: Connection, *, item_id: int, accounts: list[dict], added: list[dict],
                modified: list[dict], removed: list[dict], cursor: str, now: str) -> None:
+    account_rows = [_account_row(item_id, a, now) for a in accounts]
     # `hidden` is not in the row dicts, so the upsert preserves it.
-    _upsert(conn, accounts_t, "plaid_account_id",
-            [_account_row(item_id, a, now) for a in accounts])
+    _upsert(conn, accounts_t, "plaid_account_id", account_rows)
+    # One balance snapshot per account per UTC day; a later sync the same day overwrites it.
+    dialect.upsert(conn, balance_snapshots, key=["account_id", "date"],
+                   rows=[_snapshot_row(r, now) for r in account_rows])
     _upsert(conn, transactions, "plaid_transaction_id", [_txn_row(t) for t in added + modified])
     removed_ids = [r["transaction_id"] for r in removed]
     if removed_ids:

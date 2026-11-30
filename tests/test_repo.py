@@ -1,7 +1,7 @@
 from sqlalchemy import select
 
 from mintage.store import repo
-from mintage.store.schema import accounts, items, meta, transactions
+from mintage.store.schema import accounts, balance_snapshots, items, meta, transactions
 from tests.factories import plaid_account, plaid_txn, seed_item
 
 NOW = "2026-11-29T01:00:00+00:00"
@@ -120,3 +120,40 @@ def test_sync_success_keeps_pending_expiration_until_repaired(engine, cipher):
     _apply(engine, item_id, cursor="c2")
     with engine.connect() as conn:
         assert repo.get_item(conn, item_id).status == "ok"
+
+
+def _snapshots(engine):
+    with engine.connect() as c:
+        return c.execute(select(balance_snapshots).order_by(
+            balance_snapshots.c.account_id, balance_snapshots.c.date)).mappings().all()
+
+
+def test_apply_sync_records_one_snapshot_per_account_per_day(engine, cipher):
+    item_id = seed_item(engine, cipher)
+    acct2 = plaid_account(account_id="acc-2", type="credit", subtype="credit card",
+                          balances={"current": 50.25, "available": None, "limit": 1000,
+                                    "iso_currency_code": "USD", "unofficial_currency_code": None})
+    for now, current in [("2026-11-29T01:00:00+00:00", 1200.50),
+                         ("2026-11-29T09:00:00+00:00", 1300.00),   # same day: overwrite
+                         ("2026-11-30T01:00:00+00:00", 1400.00)]:  # next day: new row
+        acct1 = plaid_account(balances={"current": current, "available": 1.0, "limit": None,
+                                        "iso_currency_code": "USD",
+                                        "unofficial_currency_code": None})
+        with engine.begin() as c:
+            repo.apply_sync(c, item_id=item_id, accounts=[acct1, acct2], added=[], modified=[],
+                            removed=[], cursor="c", now=now)
+    rows = _snapshots(engine)
+    assert [(r["account_id"], r["date"], r["current_cents"]) for r in rows] == [
+        ("acc-1", "2026-11-29", 130000), ("acc-1", "2026-11-30", 140000),
+        ("acc-2", "2026-11-29", 5025), ("acc-2", "2026-11-30", 5025)]
+    assert rows[0]["available_cents"] == 100 and rows[2]["limit_cents"] == 100000
+    assert rows[0]["currency"] == "USD"
+    assert rows[1]["captured_at"] == "2026-11-30T01:00:00+00:00"
+
+
+def test_apply_sync_without_accounts_records_nothing(engine, cipher):
+    item_id = seed_item(engine, cipher)
+    with engine.begin() as c:
+        repo.apply_sync(c, item_id=item_id, accounts=[], added=[], modified=[], removed=[],
+                        cursor="c", now="2026-11-29T01:00:00+00:00")
+    assert _snapshots(engine) == []
