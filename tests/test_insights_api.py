@@ -97,7 +97,8 @@ def test_transactions_filters(ctx, engine):
 def test_insights_endpoints_require_session(ctx):
     client, _ = ctx
     client.cookies.clear()
-    for path in ("net-worth", "recurring", "alerts"):
+    for path in ("net-worth", "recurring", "alerts", "spending?start=2026-11-01&end=2026-11-30",
+                 "spending/TRAVEL?start=2026-11-01&end=2026-11-30", "merchants/Cafe"):
         assert client.get(f"/admin/api/{path}").status_code == 401
 
 
@@ -214,3 +215,98 @@ def test_dismiss_stores_unknown_but_valid_keys(ctx, engine):
 def test_alerts_rejects_bad_flag(ctx):
     client, _ = ctx
     assert client.get("/admin/api/alerts?include_dismissed=maybe").status_code == 400
+
+
+def cat(primary, detailed=None):
+    return {"personal_finance_category": {"primary": primary,
+                                          "detailed": detailed or f"{primary}_OTHER"}}
+
+
+def test_spending(ctx, engine):
+    client, deps = ctx
+    # Usual for FOOD_AND_DRINK (May-Oct): 600.00 over 6 months = 100.00/month.
+    add_txns(engine, [plaid_txn(transaction_id=f"u{m}", date=date(2026, m, 10), amount=100.0,
+                                merchant_name="Cafe") for m in range(5, 11)]
+             + [plaid_txn(transaction_id="ly", date=date(2025, 11, 3), amount=50.0),
+                plaid_txn(transaction_id="travel", date=date(2026, 11, 3), amount=200.0,
+                          merchant_name="Airline", **cat("TRAVEL", "TRAVEL_FLIGHTS")),
+                plaid_txn(transaction_id="xfer", date=date(2026, 11, 4), amount=999.0,
+                          merchant_name=None, name="TRANSFER",
+                          **cat("TRANSFER_OUT", "TRANSFER_OUT_ACCOUNT_TRANSFER"))])
+    body = client.get("/admin/api/spending?start=2026-11-01&end=2026-11-30").json()
+    assert set(body) == {"currency", "other_currencies", "total_cents", "categories", "trend",
+                         "yoy"}
+    food = sum(range(1, 61)) * 100
+    assert body["total_cents"] == food + 20_000  # the transfer is not spending
+    first = body["categories"][0]
+    assert first["key"] == "FOOD_AND_DRINK" and first["total_cents"] == food
+    assert first["usual_monthly_cents"] == 10_000
+    assert first["vs_usual"] == round((food - 10_000) / 10_000, 4)
+    travel = body["categories"][1]
+    assert travel["usual_monthly_cents"] is None and travel["vs_usual"] is None
+    assert body["trend"]["months"][0] == "2025-12" and body["trend"]["months"][-1] == "2026-11"
+    assert [s["key"] for s in body["trend"]["series"]] == ["FOOD_AND_DRINK", "TRAVEL"]
+    assert body["trend"]["series"][0]["cents"][-2:] == [10_000, food]
+    assert body["yoy"]["month"] == {"current_cents": food + 20_000, "last_year_cents": 5_000}
+    assert body["yoy"]["ytd"]["current_cents"] == food + 20_000 + 60_000
+    assert deps.gateway.calls == []
+
+
+def test_spending_category_detail(ctx, engine):
+    client, _ = ctx
+    add_txns(engine, [plaid_txn(transaction_id="coffee", date=date(2026, 11, 5), amount=500.0,
+                                merchant_name="Roastery",
+                                **cat("FOOD_AND_DRINK", "FOOD_AND_DRINK_COFFEE"))])
+    body = client.get(
+        "/admin/api/spending/FOOD_AND_DRINK?start=2026-11-01&end=2026-11-30").json()
+    assert body["category"] == "FOOD_AND_DRINK" and body["currency"] == "USD"
+    assert len(body["months"]) == 24 and body["months"][-1]["month"] == "2026-11"
+    food = sum(range(1, 61)) * 100
+    assert body["months"][-1]["cents"] == food + 50_000
+    assert body["subcategories"] == [
+        {"key": "FOOD_AND_DRINK_GROCERIES", "total_cents": food, "count": 60},
+        {"key": "FOOD_AND_DRINK_COFFEE", "total_cents": 50_000, "count": 1}]
+    assert [m["key"] for m in body["merchants"]] == ["Cafe", "Whole Foods", "Roastery"]
+
+
+@pytest.mark.parametrize("path", ["spending/food", "spending/FOOD-1", "spending/" + "A" * 65])
+def test_spending_category_is_validated(ctx, path):
+    client, _ = ctx
+    r = client.get(f"/admin/api/{path}?start=2026-11-01&end=2026-11-30")
+    assert r.status_code == 400 and " " in r.json()["error"]
+
+
+def test_spending_validates_period(ctx):
+    client, _ = ctx
+    for path in ("spending", "spending/FOOD_AND_DRINK"):
+        assert client.get(f"/admin/api/{path}?start=2026-11-30&end=2026-11-01"
+                          ).status_code == 400
+
+
+def test_merchant(ctx, engine):
+    client, deps = ctx
+    add_txns(engine, [plaid_txn(transaction_id="slash", date=date(2026, 10, 1), amount=10.0,
+                                merchant_name="AT&T / Wireless")])
+    body = client.get("/admin/api/merchants/Cafe").json()
+    assert body["merchant"] == "Cafe" and body["count"] == 30
+    assert body["total_cents"] == sum(n + 1 for n in range(60) if n % 2) * 100
+    assert body["accounts"] == [{"account_id": "acc-1", "name": "Checking", "mask": "0001"}]
+    assert len(body["months"]) == 24 and body["category"] == "FOOD_AND_DRINK"
+    slash = client.get("/admin/api/merchants/AT%26T%20%2F%20Wireless").json()
+    assert slash["merchant"] == "AT&T / Wireless" and slash["count"] == 1
+    missing = client.get("/admin/api/merchants/Nobody")
+    assert missing.status_code == 404 and missing.json() == {"error": "unknown_merchant"}
+    assert client.get("/admin/api/merchants/" + "x" * 201).status_code == 400
+    assert deps.gateway.calls == []
+
+
+def test_transactions_exact_filters(ctx):
+    client, _ = ctx
+    q = "/admin/api/transactions?start=2026-11-01&end=2026-11-30"
+    assert client.get(q + "&merchant=Cafe").json()["total"] == 30
+    assert client.get(q + "&merchant=cafe").json()["total"] == 0
+    assert client.get(q + "&merchant=Caf").json()["total"] == 0
+    assert client.get(q + "&category=FOOD_AND_DRINK").json()["total"] == 61
+    assert client.get(q + "&category=TRAVEL").json()["total"] == 0
+    assert client.get(q + "&category=food").status_code == 400
+    assert client.get(q + "&merchant=" + "x" * 201).status_code == 400

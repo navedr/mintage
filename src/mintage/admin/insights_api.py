@@ -21,6 +21,8 @@ PAGE_SIZE = 50
 MAX_RANGE = timedelta(days=366 * 5)
 MAX_OFFSET = 100_000
 ALERT_KEY_RE = re.compile(r"^(large|new_merchant|duplicate|price_increase):[A-Za-z0-9_-]{1,128}$")
+CATEGORY_RE = re.compile(r"^[A-Z_]{1,64}$")
+MAX_MERCHANT = 200
 FLAGS = {"": False, "0": False, "false": False, "1": True, "true": True}
 
 
@@ -67,9 +69,16 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
             return json_error(400, "That page of transactions doesn't exist.")
         account_id = qp.get("account_id") or None
         text = (qp.get("q") or "").strip()[:100] or None
+        merchant = qp.get("merchant") or None
+        if merchant is not None and len(merchant) > MAX_MERCHANT:
+            return json_error(400, "That merchant name is too long.")
+        category = qp.get("category") or None
+        if category is not None and not CATEGORY_RE.fullmatch(category):
+            return json_error(400, "That isn't a spending category.")
         f = TxnFilter(start=period[0], end=period[1],
                       account_ids=(account_id,) if account_id else (),
-                      text=text, include_pending=True, limit=PAGE_SIZE, offset=offset)
+                      text=text, include_pending=True, limit=PAGE_SIZE, offset=offset,
+                      merchant_exact=merchant, category_exact=category)
         with deps.engine.connect() as conn:
             rows, total = queries.search_transactions(conn, f)
         return JSONResponse({"total": total, "rows": [{
@@ -122,3 +131,40 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
         with deps.engine.begin() as conn:
             repo.dismiss_alert(conn, key, iso(deps.clock()))
         return JSONResponse({"ok": True})
+
+    @mcp.custom_route("/admin/api/spending", methods=["GET"])
+    async def spending_page(request: Request):
+        guard = api_guard(deps, request, mutate=False)
+        if isinstance(guard, JSONResponse):
+            return guard
+        period = parse_period(request)
+        if isinstance(period, JSONResponse):
+            return period
+        with deps.engine.connect() as conn:
+            return JSONResponse(rows.spending_page(conn, *period))
+
+    @mcp.custom_route("/admin/api/spending/{category}", methods=["GET"])
+    async def spending_category(request: Request):
+        guard = api_guard(deps, request, mutate=False)
+        if isinstance(guard, JSONResponse):
+            return guard
+        category = request.path_params["category"]
+        if not CATEGORY_RE.fullmatch(category):
+            return json_error(400, "That isn't a spending category.")
+        period = parse_period(request)
+        if isinstance(period, JSONResponse):
+            return period
+        with deps.engine.connect() as conn:
+            return JSONResponse(rows.category_detail(conn, category, *period))
+
+    @mcp.custom_route("/admin/api/merchants/{key:path}", methods=["GET"])
+    async def merchant(request: Request):
+        guard = api_guard(deps, request, mutate=False)
+        if isinstance(guard, JSONResponse):
+            return guard
+        key = request.path_params["key"]
+        if not 1 <= len(key) <= MAX_MERCHANT:
+            return json_error(400, "Choose a merchant name of at most 200 characters.")
+        with deps.engine.connect() as conn:
+            body = rows.merchant(conn, key, deps.clock().date())
+        return JSONResponse(body) if body else json_error(404, "unknown_merchant")

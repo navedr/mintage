@@ -202,3 +202,27 @@ def test_visible_accounts_and_item_health(engine, seeded):
     assert accts[0]["institution_name"] == "Test Bank"
     assert health == [queries.ItemHealth(item_id=seeded, institution="Test Bank", status="ok",
                                          error_code=None, last_success_at=NOW, account_count=3)]
+
+
+# ---- exact filters (insights) -------------------------------------------------
+
+def test_exact_merchant_and_category_filters(engine, seeded):
+    with engine.connect() as c:
+        def search(**kw):
+            return ids(queries.search_transactions(c, TxnFilter(*NOV, **kw))[0])
+        assert search(merchant_exact="Whole Foods") == ["g2", "cad", "g1"]
+        assert search(merchant_exact="whole foods") == []
+        assert search(merchant_exact="Whole") == []
+        assert search(merchant_exact="ACME PAYROLL") == ["pay"]  # falls back to the name
+        assert search(category_exact="INCOME") == ["pay"]
+        assert search(category_exact="income") == []
+        assert search(category_exact="INCOME_WAGES") == []
+
+
+def test_summary_category_filter_and_detailed_groups(engine, rich):
+    out = usd(summary(engine, group_by="detailed", category_exact="FOOD_AND_DRINK",
+                      apply_rules=False))
+    assert [(g["key"], g["total_cents"]) for g in out["groups"]] == [
+        ("FOOD_AND_DRINK_GROCERIES", 5210)]
+    assert usd(summary(engine, group_by="month", category_exact="LOAN_PAYMENTS"))[
+        "total_cents"] == 150_000  # the card payment is not spending by default

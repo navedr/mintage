@@ -8,9 +8,11 @@ from datetime import date, timedelta
 
 from sqlalchemy import Connection, func, select
 
-from mintage.insights import alerts, networth, recurring
-from mintage.store import repo
-from mintage.store.queries import _visible_account_conds
+from mintage.insights import alerts, merchants, networth, recurring, spending
+from mintage.spending import SpendingRules
+from mintage.store import queries, repo
+from mintage.store import settings as store_settings
+from mintage.store.queries import MERCHANT_KEY, SummaryFilter, _visible_account_conds
 from mintage.store.schema import accounts as a
 from mintage.store.schema import balance_snapshots as bs
 from mintage.store.schema import items as i
@@ -76,13 +78,16 @@ def net_worth(conn: Connection, today: date, range_key: str) -> dict:
         oldest_txn_dates(conn), today, range_days)
 
 
-def txn_rows(conn: Connection, since: date) -> list[dict]:
+def txn_rows(conn: Connection, since: date | None, merchant: str | None = None) -> list[dict]:
+    conds = _txn_conds(since)
+    if merchant is not None:
+        conds.append(MERCHANT_KEY == merchant)
     rows = conn.execute(
         select(t.c.plaid_transaction_id, t.c.date, t.c.amount_cents, t.c.currency,
-               func.coalesce(t.c.merchant_name, t.c.name).label("merchant"),
+               MERCHANT_KEY.label("merchant"),
                t.c.category_primary, t.c.category_detailed, t.c.account_id,
                a.c.name.label("account_name"), a.c.mask.label("account_mask"))
-        .select_from(_TXNS).where(*_txn_conds(since))
+        .select_from(_TXNS).where(*conds)
         .order_by(t.c.date, t.c.plaid_transaction_id)
     ).all()
     return [{"id": r.plaid_transaction_id, "date": date.fromisoformat(r.date),
@@ -111,3 +116,73 @@ def alert_list(conn: Connection, today: date, include_dismissed: bool) -> dict:
         it["dismissed"] = it["key"] in dismissed
     return {"items": [it for it in found if include_dismissed or not it["dismissed"]],
             "dismissed_count": sum(1 for it in found if it["dismissed"])}
+
+
+# ---- spending and merchants --------------------------------------------------
+
+ALL = 100_000  # top_n large enough to return every group
+_EMPTY = {"total_cents": 0, "count": 0, "groups": []}
+
+
+def _summ(conn: Connection, rules: SpendingRules, start: date, end: date, group_by: str,
+          category: str | None = None) -> list[dict]:
+    return queries.summarize(conn, SummaryFilter(
+        start=start, end=end, group_by=group_by, direction="out", top_n=ALL,
+        category_exact=category), rules)
+
+
+def _in(results: list[dict], currency: str) -> dict:
+    return spending.by_currency(results).get(currency, _EMPTY)
+
+
+def _monthly(group: dict) -> dict[str, int]:
+    return {g["key"]: g["total_cents"] for g in group["groups"]}
+
+
+def spending_page(conn: Connection, start: date, end: date) -> dict:
+    rules = store_settings.load_rules(conn)
+    raw = _summ(conn, rules, start, end, "category")
+    currency, others = spending.pick_currency(raw)
+    period = _in(raw, currency)
+    usual = _in(_summ(conn, rules, *spending.usual_window(start), "category"), currency)
+
+    t_start = spending.add_months(spending.month_start(end), -(spending.TREND_MONTHS - 1))
+    months = spending.month_keys(t_start, spending.TREND_MONTHS)
+    t_cats = _in(_summ(conn, rules, t_start, end, "category"), currency)["groups"]
+    top = [g["key"] for g in t_cats[:spending.TREND_TOP]]
+    totals = _monthly(_in(_summ(conn, rules, t_start, end, "month"), currency))
+    series = [(k, _monthly(_in(_summ(conn, rules, t_start, end, "month", k), currency)))
+              for k in top]
+
+    def total(span: tuple[date, date]) -> int:
+        return _in(_summ(conn, rules, *span, "category"), currency)["total_cents"]
+
+    return {
+        "currency": currency, "other_currencies": others,
+        "total_cents": period["total_cents"],
+        "categories": spending.category_rows(period["groups"], period["total_cents"],
+                                             usual["groups"], start, end),
+        "trend": spending.trend(months, totals, series,
+                                has_rest=len(t_cats) > spending.TREND_TOP),
+        "yoy": {name: {"current_cents": total(cur), "last_year_cents": total(ly)}
+                for name, (cur, ly) in spending.yoy_spans(end).items()},
+    }
+
+
+def category_detail(conn: Connection, category: str, start: date, end: date) -> dict:
+    rules = store_settings.load_rules(conn)
+    currency, others = spending.pick_currency(_summ(conn, rules, start, end, "category"))
+    c_start = spending.add_months(spending.month_start(end), -(spending.DETAIL_MONTHS - 1))
+    by_month = _monthly(_in(_summ(conn, rules, c_start, end, "month", category), currency))
+    subs = _in(_summ(conn, rules, start, end, "detailed", category), currency)["groups"]
+    shops = _in(_summ(conn, rules, start, end, "merchant", category), currency)["groups"]
+    return {
+        "category": category, "currency": currency, "other_currencies": others,
+        "months": [{"month": m, "cents": by_month.get(m, 0)}
+                   for m in spending.month_keys(c_start, spending.DETAIL_MONTHS)],
+        "subcategories": subs, "merchants": shops[:10],
+    }
+
+
+def merchant(conn: Connection, key: str, today: date) -> dict | None:
+    return merchants.build_merchant(key, txn_rows(conn, None, merchant=key), today)

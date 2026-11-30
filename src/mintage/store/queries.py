@@ -36,6 +36,8 @@ class TxnFilter:
     include_pending: bool = True
     limit: int = 50
     offset: int = 0
+    merchant_exact: str | None = None  # exact coalesce(merchant_name, name)
+    category_exact: str | None = None  # exact category_primary ("UNCATEGORIZED" = none)
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,7 @@ class SummaryFilter:
     apply_rules: bool = True
     include_pending: bool = False
     top_n: int = 20
+    category_exact: str | None = None
 
 
 @dataclass(frozen=True)
@@ -79,6 +82,10 @@ def _direction(direction: str):
     return {"out": t.c.amount_cents > 0, "in": t.c.amount_cents < 0}.get(direction)
 
 
+MERCHANT_KEY = func.coalesce(t.c.merchant_name, t.c.name)
+CATEGORY_KEY = func.coalesce(t.c.category_primary, literal("UNCATEGORIZED"))
+
+
 def _contains(column, needle: str):
     # coalesce: a NULL merchant must not turn a NOT(...) rule into NULL (= excluded)
     return func.lower(func.coalesce(column, literal(""))).contains(needle.lower(), autoescape=True)
@@ -99,6 +106,10 @@ def search_transactions(conn: Connection, f: TxnFilter) -> tuple[list[RowMapping
     if f.category:
         conds.append(or_(func.upper(t.c.category_primary) == f.category.upper(),
                          _contains(t.c.category_detailed, f.category)))
+    if f.merchant_exact is not None:
+        conds.append(MERCHANT_KEY == f.merchant_exact)
+    if f.category_exact is not None:
+        conds.append(CATEGORY_KEY == f.category_exact)
     if f.min_cents is not None:
         conds.append(func.abs(t.c.amount_cents) >= f.min_cents)
     if f.max_cents is not None:
@@ -157,7 +168,9 @@ def _rules_condition(conn: Connection, rules: SpendingRules, direction: str):
 
 def _group_key(group_by: str):
     return {
-        "category": func.coalesce(t.c.category_primary, literal("UNCATEGORIZED")),
+        "category": CATEGORY_KEY,
+        "detailed": func.coalesce(t.c.category_detailed, t.c.category_primary,
+                                  literal("UNCATEGORIZED")),
         "merchant": func.coalesce(t.c.merchant_name, t.c.name, literal("UNKNOWN")),
         "month": func.substr(t.c.date, 1, 7),
         "account": a.c.name + literal(" ••") + func.coalesce(a.c.mask, literal("")),
@@ -166,6 +179,8 @@ def _group_key(group_by: str):
 
 def summarize(conn: Connection, f: SummaryFilter, rules: SpendingRules) -> list[dict]:
     conds = _base(f.start, f.end, f.account_ids, f.include_pending)
+    if f.category_exact is not None:
+        conds.append(CATEGORY_KEY == f.category_exact)
     net = False
     if f.apply_rules:
         conds.append(_rules_condition(conn, rules, f.direction))
