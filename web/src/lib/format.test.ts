@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialsColor, money, shortDateTime, signedMoney } from "./format";
+import { initialsColor, money, shortDateTime, signedMoney, txnCategory } from "./format";
 
 describe("initialsColor", () => {
   it("uses white on a dark brand colour", () => {
@@ -48,5 +48,18 @@ describe("money", () => {
     expect(signedMoney(100)).toBe("+$1.00");
     expect(signedMoney(-100)).toBe("\u2212$1.00");
     expect(signedMoney(0)).toBe("$0.00");
+  });
+});
+
+describe("txnCategory", () => {
+  it("prefers Plaid's precise category", () => {
+    expect(txnCategory("LOAN_PAYMENTS", "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT")).toBe("Credit card payment");
+    expect(txnCategory("FOOD_AND_DRINK", "FOOD_AND_DRINK_FAST_FOOD")).toBe("Fast food");
+  });
+  it("falls back to the group for vague or missing detail", () => {
+    expect(txnCategory("LOAN_PAYMENTS", "LOAN_PAYMENTS_OTHER_PAYMENT")).toBe("Loan payments");
+    expect(txnCategory("GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE")).toBe("General merchandise");
+    expect(txnCategory("TRAVEL", null)).toBe("Travel");
+    expect(txnCategory(null, null)).toBe("");
   });
 });

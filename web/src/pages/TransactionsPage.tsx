@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useOverview } from "@/hooks/useAdmin";
 import { api } from "@/lib/api";
-import { humanize, shortDate, signedMoney } from "@/lib/format";
+import { shortDate, signedMoney, txnCategory } from "@/lib/format";
 import { DEFAULT_PERIOD, isPeriodKey, periodRange, type PeriodKey } from "@/lib/period";
 import type { Account, TxnRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -68,10 +68,11 @@ function Row({ t, showAccount }: { t: TxnRow; showAccount: boolean }) {
       <div className="col-span-2 flex flex-wrap text-sm text-muted-ink xl:contents">
         <span className="figures xl:order-1">{shortDate(t.date)}</span>
         <span className={cn("xl:order-3", t.category_primary && `${dot} before:ml-1.5`)}>
-          {t.category_primary ? humanize(t.category_primary) : ""}
+          {txnCategory(t.category_primary, t.category_detailed)}
         </span>
+        {/* Phones: the account gets its own line, so a wrap never starts with a stray dot. */}
         {showAccount && (
-          <span className={cn("truncate xl:order-4", dot, "before:ml-1.5")}>
+          <span className="min-w-0 truncate max-xl:basis-full xl:order-4">
             {t.account_name}{t.account_mask ? ` ••${t.account_mask}` : ""}
           </span>
         )}

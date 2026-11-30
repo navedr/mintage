@@ -69,6 +69,17 @@ export function categoryLabel(primary: string | null, detailed: string): string 
   return humanize(rest || detailed);
 }
 
+/**
+ * One transaction's category: Plaid's precise one ("Credit card payment") rather than its broad
+ * group ("Loan payments"), except for the vague "Other …" buckets, where the group says more.
+ */
+export function txnCategory(primary: string | null, detailed: string | null): string {
+  if (!detailed) return primary ? humanize(primary) : "";
+  const rest = primary && detailed.startsWith(`${primary}_`) ? detailed.slice(primary.length + 1) : detailed;
+  if (primary && (rest === "" || rest.startsWith("OTHER"))) return humanize(primary);
+  return humanize(rest);
+}
+
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
