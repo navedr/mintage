@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -79,6 +79,34 @@ describe("TransactionsPage", () => {
     await screen.findByText("61 transactions");
     expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 50 }));
     expect(screen.queryByRole("button", { name: /load/i })).not.toBeInTheDocument();
+  });
+
+  it("keeps spaces typed in the search box across the debounce", async () => {
+    vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 1, rows: [txn(1)] });
+    renderPage();
+    const box = await screen.findByRole("searchbox", { name: "Search transactions" });
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(box, { target: { value: "whole " } });
+      await act(async () => { vi.advanceTimersByTime(400); });
+      fireEvent.change(box, { target: { value: (box as HTMLInputElement).value + "foods" } });
+      expect(box).toHaveValue("whole foods");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("treats an unknown account id as all accounts", async () => {
+    const spy = vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 1, rows: [txn(1)] });
+    renderPage("/transactions?account=acc-h");
+    await screen.findByText("1 transaction");
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ account_id: "" }));
+  });
+
+  it("says there are no transactions, not no banks, when accounts exist", async () => {
+    vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 0, rows: [] });
+    renderPage();
+    expect(await screen.findByText("No transactions in this period.")).toBeInTheDocument();
   });
 
   it("explains an empty search and lets you clear it", async () => {

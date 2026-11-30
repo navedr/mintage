@@ -41,6 +41,8 @@ describe("money", () => {
     expect(money(123456)).toBe("$1,234.56");
     expect(money(-500, "USD")).toBe("-$5.00");
     expect(money(1000, "CAD")).toBe("CA$10.00");
+    expect(money(100, "")).toBe("$1.00");
+    expect(money(100, "ZZZZ")).toBe("$1.00 ZZZZ");
   });
   it("signs amounts", () => {
     expect(signedMoney(100)).toBe("+$1.00");

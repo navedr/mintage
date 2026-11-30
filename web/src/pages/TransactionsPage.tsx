@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { LoadState, PageHeader } from "@/components/Layout";
 import { PeriodPicker } from "@/components/PeriodPicker";
@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useOverview } from "@/hooks/useAdmin";
 import { api } from "@/lib/api";
-import { humanize, plural, shortDate, signedMoney } from "@/lib/format";
+import { humanize, shortDate, signedMoney } from "@/lib/format";
 import { DEFAULT_PERIOD, isPeriodKey, periodRange, type PeriodKey } from "@/lib/period";
 import type { Account, TxnRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -82,13 +82,16 @@ function Row({ t, showAccount }: { t: TxnRow; showAccount: boolean }) {
 
 export function TransactionsPage() {
   const [params, setParams] = useSearchParams();
-  const account = params.get("account") ?? "";
+  const accountParam = params.get("account") ?? "";
   const periodParam = params.get("period");
   const period: PeriodKey = isPeriodKey(periodParam) ? periodParam : DEFAULT_PERIOD;
   const q = params.get("q") ?? "";
-  const { start, end } = useMemo(() => periodRange(period), [period]);
+  const { start, end } = periodRange(period); // cheap; recomputed so `end` follows midnight
 
   const overview = useOverview();
+  // An id the owner can't see (stale link, hidden account) counts as "All accounts".
+  const known = overview.data?.accounts.some((a) => a.id === accountParam && !a.hidden);
+  const account = overview.data && !known ? "" : accountParam;
 
   function patch(next: Record<string, string>) {
     setParams((prev) => {
@@ -102,7 +105,11 @@ export function TransactionsPage() {
 
   // The box keeps what's typed; the URL (and the query) follow 300ms after typing stops.
   const [draft, setDraft] = useState(q);
-  useEffect(() => setDraft(q), [q]);
+  useEffect(() => setDraft((d) => (d.trim() === q ? d : q)), [q]);
+  useEffect(() => {
+    if (overview.data && accountParam && !known) patch({ account: "" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overview.data, accountParam, known]);
   useEffect(() => {
     if (draft.trim() === q) return;
     const id = setTimeout(() => patch({ q: draft.trim() }), 300);
@@ -116,6 +123,7 @@ export function TransactionsPage() {
     queryFn: ({ pageParam }) =>
       api.transactions({ start, end, account_id: account, q, offset: pageParam }),
     getNextPageParam: (last, all) => {
+      if (last.rows.length === 0) return undefined;
       const loaded = all.reduce((n, p) => n + p.rows.length, 0);
       return loaded < last.total ? loaded : undefined;
     },
@@ -124,12 +132,17 @@ export function TransactionsPage() {
   if (!overview.data) return <LoadState error={overview.error} what="your transactions" />;
   const accounts = overview.data.accounts.filter((a) => !a.hidden);
 
-  const rows = txns.data?.pages.flatMap((p) => p.rows) ?? [];
+  const seen = new Set<string>();
+  const rows = (txns.data?.pages.flatMap((p) => p.rows) ?? []).filter((t) => {
+    if (seen.has(t.id)) return false;
+    seen.add(t.id);
+    return true;
+  });
   const total = txns.data?.pages[0]?.total ?? 0;
   const remaining = total - rows.length;
 
   let body;
-  if (accounts.length === 0) {
+  if (overview.data.accounts.length === 0) {
     body = (
       <p className="border-t py-6 text-muted-ink">
         No accounts yet. <Link to="/" className="text-treasury underline underline-offset-4">Add a bank</Link>{" "}
@@ -190,7 +203,7 @@ export function TransactionsPage() {
 
       {txns.data && total > 0 && (
         <p className="figures mb-2 text-sm text-muted-ink" aria-live="polite">
-          {plural(total, "transaction")}
+          {`${total.toLocaleString("en-US")} ${total === 1 ? "transaction" : "transactions"}`}
         </p>
       )}
       {body}

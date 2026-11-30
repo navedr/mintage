@@ -115,10 +115,10 @@ const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" 
 /** Cents as currency text: "$1,234.56". An unknown currency code falls back to USD plus the code. */
 export function money(cents: number, currency?: string | null): string {
   try {
-    return new Intl.NumberFormat("en-US", { style: "currency", currency: currency ?? "USD" })
+    return new Intl.NumberFormat("en-US", { style: "currency", currency: currency || "USD" })
       .format(cents / 100);
   } catch {
-    return `${usd.format(cents / 100)} ${currency}`;
+    return `${usd.format(cents / 100)} ${currency}`.trim();
   }
 }
 
