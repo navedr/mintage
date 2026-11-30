@@ -85,7 +85,7 @@ def txn_rows(conn: Connection, since: date | None, merchant: str | None = None) 
         conds.append(MERCHANT_KEY == merchant)
     rows = conn.execute(
         select(t.c.plaid_transaction_id, t.c.date, t.c.amount_cents, t.c.currency,
-               MERCHANT_KEY.label("merchant"),
+               MERCHANT_KEY.label("merchant"), t.c.name,
                t.c.category_primary, t.c.category_detailed, t.c.account_id,
                a.c.name.label("account_name"), a.c.mask.label("account_mask"))
         .select_from(_TXNS).where(*conds)
@@ -93,25 +93,27 @@ def txn_rows(conn: Connection, since: date | None, merchant: str | None = None) 
     ).all()
     return [{"id": r.plaid_transaction_id, "date": date.fromisoformat(r.date),
              "amount_cents": int(r.amount_cents), "currency": r.currency,
-             "merchant": r.merchant, "category_primary": r.category_primary,
+             "merchant": r.merchant, "name": r.name, "category_primary": r.category_primary,
              "category_detailed": r.category_detailed, "account_id": r.account_id,
              "account_name": r.account_name, "account_mask": r.account_mask} for r in rows]
 
 
-def recurring_items(conn: Connection, today: date) -> tuple[list[dict], list[dict]]:
-    """(detected items, the 25 months of transactions they came from)."""
-    txns = txn_rows(conn, recurring.months_back(today, recurring.WINDOW_MONTHS))
-    return recurring.detect(txns, today), txns
+def _recurring_txns(conn: Connection, today: date) -> list[dict]:
+    return txn_rows(conn, recurring.months_back(today, recurring.WINDOW_MONTHS))
 
 
 def recurring_summary(conn: Connection, today: date) -> dict:
-    items, txns = recurring_items(conn, today)
+    """Recurring charges and income as the owner's spending rules define them."""
+    txns = _recurring_txns(conn, today)
+    items = recurring.detect(txns, today, store_settings.load_rules(conn))
     return recurring.summarize(items, txns)
 
 
 def alert_list(conn: Connection, today: date, include_dismissed: bool) -> dict:
-    items, txns = recurring_items(conn, today)
-    found = alerts.find(txns, items, today)
+    txns = _recurring_txns(conn, today)
+    patterns = recurring.detect(txns, today)
+    charges = recurring.detect(txns, today, store_settings.load_rules(conn))
+    found = alerts.find(txns, patterns, today, charges)
     dismissed = repo.dismissed_keys(conn)
     for it in found:
         it["dismissed"] = it["key"] in dismissed

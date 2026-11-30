@@ -41,9 +41,12 @@ def _item(kind: str, r: dict, reason: str, amount_cents: int | None = None) -> d
             "reason": reason}
 
 
-def find(txns: list[dict], recurring_items: list[dict], today: date) -> list[dict]:
+def find(txns: list[dict], recurring_items: list[dict], today: date,
+         charges: list[dict] | None = None) -> list[dict]:
     """Alerts for non-pending outflows in the last 30 days (today included). `txns` are the
-    last 25 months of non-pending transactions; `recurring_items` come from recurring.detect."""
+    last 25 months of non-pending transactions; `recurring_items` come from recurring.detect
+    without rules (every routine pattern, for the duplicate check); `charges` from
+    recurring.detect with the spending rules (price increases). Defaults to recurring_items."""
     window_start = today - timedelta(days=WINDOW_DAYS - 1)
     order = sorted((r for r in txns if r["merchant"]), key=lambda r: (r["date"], r["id"]))
     first_seen: dict[str, dict] = {}
@@ -87,7 +90,7 @@ def find(txns: list[dict], recurring_items: list[dict], today: date) -> list[dic
                                        f"Same amount as a charge on {_short_date(twin['date'])}"))
 
     by_id = {r["id"]: r for r in txns}
-    for it in recurring_items:
+    for it in recurring_items if charges is None else charges:
         change = it["price_change_cents"]
         last = by_id.get(it.get("last_transaction_id"))
         if (it["status"] != "active" or it["direction"] != "out" or not change or change <= 0

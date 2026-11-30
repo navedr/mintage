@@ -3,15 +3,16 @@ from datetime import date, timedelta
 import pytest
 
 from mintage.insights.recurring import detect
+from mintage.spending import SpendingRules
 
 TODAY = date(2026, 11, 29)
 
 
 def txn(day: date, cents: int, merchant="Netflix", currency="USD", account="acc-1",
-        id_=None, category="ENTERTAINMENT"):
+        id_=None, category="ENTERTAINMENT", detailed=None):
     return {"id": id_ or f"{merchant}-{day.isoformat()}-{cents}", "date": day,
             "amount_cents": cents, "currency": currency, "merchant": merchant,
-            "category_primary": category, "category_detailed": None, "account_id": account,
+            "category_primary": category, "category_detailed": detailed, "account_id": account,
             "account_name": "Checking", "account_mask": "0001"}
 
 
@@ -175,3 +176,46 @@ def test_yearly_needs_the_25_month_window():
     yearly = series(date(2026, 11, 1), [365, 365], 9_900, merchant="Domain")
     assert all(r["date"] >= months_back(TODAY, WINDOW_MONTHS) for r in yearly)
     assert only(detect(yearly, TODAY))["cadence"] == "yearly"
+
+
+def test_typical_is_the_median_of_the_last_three():
+    txns = series(TODAY, [30] * 23, [1549] * 18 + [1799] * 6)
+    item = only(detect(txns, TODAY))
+    assert item["typical_cents"] == 1799 and item["monthly_cents"] == 1799
+
+
+def _rules_fixture():
+    return (
+        series(TODAY, [30] * 5, 120_000, merchant="Chase Card", category="LOAN_PAYMENTS",
+               detailed="LOAN_PAYMENTS_CREDIT_CARD_PAYMENT")
+        + series(TODAY, [30] * 5, 50_000, merchant="To savings", category="TRANSFER_OUT",
+                 detailed="TRANSFER_OUT_ACCOUNT_TRANSFER")
+        + series(TODAY, [30] * 5, 200_000, merchant="Landlord", category="RENT_AND_UTILITIES",
+                 detailed="RENT_AND_UTILITIES_RENT")
+        + series(TODAY, [14] * 6, -250_000, merchant="ACME PAYROLL", category="INCOME",
+                 detailed="INCOME_WAGES")
+        + series(TODAY, [30] * 5, -50_000, merchant="From savings", category="TRANSFER_IN",
+                 detailed="TRANSFER_IN_ACCOUNT_TRANSFER")
+    )
+
+
+def test_spending_rules_decide_what_is_a_charge_or_income():
+    items = detect(_rules_fixture(), TODAY, SpendingRules())
+    assert {(i["merchant"], i["direction"]) for i in items} == {
+        ("Landlord", "out"), ("ACME PAYROLL", "in")}
+
+
+def test_a_changed_rule_changes_the_result():
+    rules = SpendingRules(spending={"LOAN_PAYMENTS_CREDIT_CARD_PAYMENT": True,
+                                    "RENT_AND_UTILITIES_RENT": False},
+                          income={"TRANSFER_IN_ACCOUNT_TRANSFER": True})
+    items = detect(_rules_fixture(), TODAY, rules)
+    assert {(i["merchant"], i["direction"]) for i in items} == {
+        ("Chase Card", "out"), ("ACME PAYROLL", "in"), ("From savings", "in")}
+
+
+def test_description_phrases_apply():
+    rules = SpendingRules(never_count=("landlord",), always_count=("savings",))
+    items = detect(_rules_fixture(), TODAY, rules)
+    assert {(i["merchant"], i["direction"]) for i in items} == {
+        ("To savings", "out"), ("ACME PAYROLL", "in"), ("From savings", "in")}

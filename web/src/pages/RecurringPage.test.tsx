@@ -26,7 +26,9 @@ const data: Recurring = {
                              { account_id: "b", name: "Savings", mask: null }] }),
   ],
   income: [item("Employer", { direction: "in", cadence: "twice_monthly", typical_cents: 300000,
-                              monthly_cents: 600000 })],
+                              monthly_cents: 600000, next_date: "2026-12-31" }),
+           item("Side gig", { direction: "in", typical_cents: 5000, monthly_cents: 5000,
+                              next_date: "2026-12-01" })],
   stopped: [item("Old Paper", { status: "stopped", cadence: "yearly", last_date: "2025-09-01" })],
 };
 
@@ -72,6 +74,16 @@ describe("RecurringPage", () => {
     const rows = within(charges).getAllByRole("listitem");
     expect(rows.map((r) => within(r).getAllByRole("link")[0].textContent))
       .toEqual(["Gym", "Streamly", "Rent Co"]);
+    // Income keeps its biggest-first order.
+    const income = screen.getByRole("region", { name: "Income" });
+    expect(within(income).getAllByRole("listitem").map((r) => within(r).getAllByRole("link")[0].textContent))
+      .toEqual(["Employer", "Side gig"]);
+  });
+
+  it("wraps long merchant names", async () => {
+    renderPage();
+    const charges = await screen.findByRole("region", { name: "Charges" });
+    expect(within(charges).getByRole("link", { name: "Rent Co" })).toHaveClass("[overflow-wrap:anywhere]");
   });
 
   it("lists income and stopped charges separately", async () => {

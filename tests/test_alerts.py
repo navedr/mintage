@@ -147,6 +147,21 @@ def test_price_increase_from_recurring():
         ("price_increase:nov", "Up $2.00 from $13.99", 1_599)]
 
 
+def test_price_increase_follows_spending_rules():
+    from mintage.spending import SpendingRules
+    txns = _monthly(1_599)
+    for r in txns:
+        r["category_primary"] = "TRANSFER_OUT"
+        r["category_detailed"] = "TRANSFER_OUT_ACCOUNT_TRANSFER"
+    # Every detected pattern still guards duplicates, but only charges raise price alerts.
+    assert find(txns, detect(txns, TODAY), TODAY, detect(txns, TODAY, SpendingRules())) == []
+    for r in txns:
+        r["category_primary"] = "ENTERTAINMENT"
+        r["category_detailed"] = "ENTERTAINMENT_TV_AND_MOVIES"
+    items = find(txns, detect(txns, TODAY), TODAY, detect(txns, TODAY, SpendingRules()))
+    assert [i["key"] for i in items] == ["price_increase:nov"]
+
+
 def test_price_decrease_or_old_change_is_not_flagged():
     txns = _monthly(1_199)
     assert find(txns, detect(txns, TODAY), TODAY) == []

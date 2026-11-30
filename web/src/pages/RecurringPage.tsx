@@ -52,7 +52,7 @@ function ItemList({ items, label, stopped }: { items: RecurringItem[]; label: st
           <li key={`${it.merchant}|${it.direction}|${it.currency}`}
               className={`grid grid-cols-1 gap-x-4 gap-y-1 py-3 md:items-baseline ${COLS}`}>
             <div className="min-w-0">
-              <MerchantLink name={it.merchant} className="font-medium" />
+              <MerchantLink name={it.merchant} className="font-medium [overflow-wrap:anywhere]" />
               <PriceChange item={it} />
               <div className="text-sm text-muted-ink">
                 {cadenceLabel(it.cadence)}{it.category ? `, ${humanize(it.category).toLowerCase()}` : ""}
@@ -115,7 +115,7 @@ export function RecurringPage() {
         <Panel id="recurring-in" title="Income">
           {d.income.length === 0
             ? <Empty>No regular income found.</Empty>
-            : <ItemList items={sorted(d.income, sort)} label="From" />}
+            : <ItemList items={sorted(d.income, "monthly")} label="From" />}
         </Panel>
         <Panel id="recurring-stopped" title="Stopped" caption="Expected but not seen lately">
           {d.stopped.length === 0

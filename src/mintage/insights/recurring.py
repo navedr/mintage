@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from statistics import median
 
 from mintage.dashboard import main_currency
+from mintage.spending import SpendingRules
 
 # cadence -> (nominal days, tolerance in days). biweekly and twice_monthly share the
 # mid-month band and are told apart in _mid_month().
@@ -27,6 +28,7 @@ STOPPED_GRACE_DAYS = 90
 PRICE_CHANGE_PCT = 0.05
 PRICE_CHANGE_MIN_CENTS = 100
 WINDOW_MONTHS = 25
+TYPICAL_OF_LAST = 3           # the typical amount is the median of the latest charges
 
 
 def months_back(today: date, months: int) -> date:
@@ -76,9 +78,10 @@ def _item(key: tuple, txns: list[dict], today: date) -> dict | None:
     if cadence is None:
         return None
     amounts = [abs(r["amount_cents"]) for r in txns]
-    typical = median(amounts)
-    if any(abs(x - typical) > AMOUNT_TOLERANCE * typical for x in amounts):
+    overall = median(amounts)
+    if any(abs(x - overall) > AMOUNT_TOLERANCE * overall for x in amounts):
         return None
+    typical = median(amounts[-TYPICAL_OF_LAST:])  # the current price, not the lifetime one
 
     nominal = CADENCES[cadence][0]
     last_date = dates[-1]
@@ -115,14 +118,31 @@ def _item(key: tuple, txns: list[dict], today: date) -> dict | None:
     }
 
 
-def detect(txns: list[dict], today: date) -> list[dict]:
+def _counts(rules: SpendingRules, r: dict, direction: str) -> bool:
+    """Whether a transaction counts as spending (out) or income (in) under the owner's rules,
+    including the description phrases (matched against the description and merchant)."""
+    counts = rules.counts_as_spending if direction == "out" else rules.counts_as_income
+    ok = counts(r["category_primary"], r["category_detailed"])
+    text = f"{r.get('name') or ''}\n{r['merchant'] or ''}".lower()
+    if any(k.lower() in text for k in rules.always_count):
+        ok = True
+    if any(k.lower() in text for k in rules.never_count):
+        ok = False
+    return ok
+
+
+def detect(txns: list[dict], today: date, rules: SpendingRules | None = None) -> list[dict]:
     """Recurring outflows and inflows among non-pending transactions (callers pass the last
-    25 months). A missing currency is treated as USD."""
+    25 months). A missing currency is treated as USD. With `rules`, only outflows that count
+    as spending become charges and only inflows that count as income become income; without,
+    every repeating pattern is returned (used to recognise routine payments)."""
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for r in txns:
         if not r["merchant"] or r["amount_cents"] == 0:
             continue
         direction = "out" if r["amount_cents"] > 0 else "in"
+        if rules is not None and not _counts(rules, r, direction):
+            continue
         groups[(r["merchant"], direction, r["currency"] or "USD")].append(r)
     items = [it for key, rows in groups.items() if (it := _item(key, rows, today))]
     items.sort(key=lambda it: (-it["monthly_cents"], it["merchant"], it["direction"]))

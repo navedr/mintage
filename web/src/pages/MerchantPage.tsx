@@ -6,7 +6,8 @@ import {
 import { LoadState, PageHeader } from "@/components/Layout";
 import { TransactionList } from "@/components/TransactionList";
 import {
-  CurrencyNote, Empty, Figure, Panel, Swatch, compactMoney, monthFull, monthTick, useReducedMotion,
+  CurrencyNote, Empty, Figure, Panel, SrTable, Swatch, compactMoney, monthFull, monthTick,
+  useReducedMotion,
 } from "@/components/overview/shared";
 import { ApiError, api, errorText } from "@/lib/api";
 import { humanize, longDate, money, signedMoney } from "@/lib/format";
@@ -96,7 +97,7 @@ function MonthsPanel({ m }: { m: Merchant }) {
             <span className="flex items-center gap-2"><Swatch color="var(--chart-3)" />Spent</span>
             <span className="flex items-center gap-2"><Swatch color="var(--chart-1)" />Refunds and money in</span>
           </div>
-          <table className="sr-only">
+          <SrTable>
             <caption>Money to and from {m.merchant} by month, last 24 months</caption>
             <thead>
               <tr><th scope="col">Month</th><th scope="col">Spent</th><th scope="col">Refunds and money in</th></tr>
@@ -110,7 +111,7 @@ function MonthsPanel({ m }: { m: Merchant }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </SrTable>
         </div>
       )}
     </Panel>
@@ -123,15 +124,25 @@ export function MerchantPage() {
 
   if (!q.data) {
     const unknown = q.error instanceof ApiError && q.error.code === "unknown_merchant";
+    if (!unknown) {
+      return <div><PageHeader title={key} /><LoadState error={q.error} what="this merchant" /></div>;
+    }
+    // No settled transactions, but there may be pending ones: list whatever there is.
+    const today = periodRange("month").end;
     return (
       <div>
-        <PageHeader title={key} />
-        {unknown ? (
-          <div className="border-t py-6">
-            <p className="text-muted-ink">{errorText(q.error)}</p>
-            <Link to="/transactions" className={cn(link, "mt-3 inline-block")}>Search transactions</Link>
-          </div>
-        ) : <LoadState error={q.error} what="this merchant" />}
+        <PageHeader title={key}>No settled transactions from this merchant yet.</PageHeader>
+        <Panel id="merchant-transactions" title="Transactions" caption="Last 5 years, pending included">
+          <TransactionList filter={{ start: fiveYearsBefore(today), end: today, merchant: key }} showAccount
+                           empty={(
+                             <div className="border-t py-6">
+                               <p className="text-muted-ink">{errorText(q.error)}</p>
+                               <Link to="/transactions" className={cn(link, "mt-3 inline-block")}>
+                                 Search transactions
+                               </Link>
+                             </div>
+                           )} />
+        </Panel>
       </div>
     );
   }

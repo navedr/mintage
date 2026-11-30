@@ -9,7 +9,7 @@ import { MerchantLink } from "@/components/MerchantLink";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import {
   CurrencyNote, Empty, Figure, Panel, RankedBars, compactMoney, monthFull, monthTick,
-  useReducedMotion,
+  useReducedMotion, SrTable,
 } from "@/components/overview/shared";
 import { usePeriodParam } from "@/hooks/usePeriod";
 import { api } from "@/lib/api";
@@ -67,7 +67,7 @@ function MonthsPanel({ d, name, periodStart }: { d: CategoryDetail; name: string
               </BarChart>
             </ResponsiveContainer>
           </div>
-          <table className="sr-only">
+          <SrTable>
             <caption>{name} spending by month, last 24 months</caption>
             <thead><tr><th scope="col">Month</th><th scope="col">Spent</th></tr></thead>
             <tbody>
@@ -75,7 +75,7 @@ function MonthsPanel({ d, name, periodStart }: { d: CategoryDetail; name: string
                 <tr key={r.month}><th scope="row">{r.full}</th><td>{money(r.cents, d.currency)}</td></tr>
               ))}
             </tbody>
-          </table>
+          </SrTable>
           <p className="mt-2 text-sm text-muted-ink">Months before the chosen period are dimmed.</p>
         </div>
       )}

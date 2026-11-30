@@ -8,7 +8,7 @@ import { Segmented } from "@/components/Segmented";
 import { api } from "@/lib/api";
 import { longDate, money, signedMoney } from "@/lib/format";
 import type { NetWorth, NetWorthRange } from "@/lib/types";
-import { CurrencyNote, Empty, Figure, Panel, compactMoney, useReducedMotion } from "./shared";
+import { CurrencyNote, Empty, Figure, Panel, compactMoney, useReducedMotion, SrTable } from "./shared";
 
 const RANGES: { key: NetWorthRange; label: string }[] = [
   { key: "3m", label: "3 months" },
@@ -188,7 +188,7 @@ function NetWorthBody({ data, range }: { data: NetWorth; range: NetWorthRange })
             </LineChart>
           </ResponsiveContainer>
         </div>
-        <table className="sr-only">
+        <SrTable>
           <caption>Net worth by date</caption>
           <thead>
             <tr><th scope="col">Date</th><th scope="col">Cash minus debts</th><th scope="col">Net worth</th></tr>
@@ -202,7 +202,7 @@ function NetWorthBody({ data, range }: { data: NetWorth; range: NetWorthRange })
               </tr>
             ))}
           </tbody>
-        </table>
+        </SrTable>
         <div className="mt-2 space-y-0.5 text-sm text-muted-ink">
           {anyEstimate && (
             <p className="flex items-center gap-2">

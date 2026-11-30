@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { describe, expect, it } from "vitest";
-import { Layout } from "./Layout";
+import { Layout, PageHeader } from "./Layout";
 
 function renderAt(url: string) {
   render(
@@ -69,6 +69,22 @@ describe("Layout phone drawer", () => {
     expect(within(drawer).getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     expect(within(drawer).getByRole("radiogroup", { name: "Appearance" })).toBeInTheDocument();
     expect(within(drawer).getByRole("button", { name: "Log out" })).toBeInTheDocument();
+  });
+
+  it("fills the screen height, scrolls only its links and pins the footer", async () => {
+    renderAt("/dashboard");
+    await userEvent.click(screen.getByRole("button", { name: "Menu" }));
+    const drawer = screen.getByRole("dialog", { name: "Menu" });
+    expect(drawer).toHaveClass("fixed", "inset-y-0", "h-dvh", "overflow-hidden");
+    expect(within(drawer).getByRole("navigation", { name: "Menu" }))
+      .toHaveClass("flex-1", "min-h-0", "overflow-y-auto");
+    const footer = within(drawer).getByRole("button", { name: "Log out" }).parentElement!;
+    expect(footer).toHaveClass("shrink-0");
+  });
+
+  it("titles wrap long unbroken words instead of widening the page", () => {
+    render(<MemoryRouter><PageHeader title="AVERYLONGMERCHANTNAMEWITHOUTSPACES" /></MemoryRouter>);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveClass("[overflow-wrap:anywhere]");
   });
 
   it("closes on Escape and returns focus to the Menu button", async () => {

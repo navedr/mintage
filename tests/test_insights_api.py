@@ -150,7 +150,16 @@ def test_recurring(ctx, engine):
     client, deps = ctx
     add_txns(engine, [netflix(m) for m in range(1, 12)]
              + [plaid_txn(transaction_id=f"pay-{m}", date=date(2026, m, 1), amount=-2500.0,
-                          merchant_name=None, name="ACME PAYROLL") for m in range(1, 12)]
+                          merchant_name=None, name="ACME PAYROLL",
+                          personal_finance_category={"primary": "INCOME",
+                                                     "detailed": "INCOME_WAGES"})
+                for m in range(1, 12)]
+             + [plaid_txn(transaction_id=f"card-{m}", date=date(2026, m, 8), amount=900.0,
+                          merchant_name=None, name="CARD AUTOPAY",
+                          personal_finance_category={
+                              "primary": "LOAN_PAYMENTS",
+                              "detailed": "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"})
+                for m in range(1, 12)]
              + [netflix(m, transaction_id=f"hidden-{m}", account_id="acc-2",
                         merchant_name="Hulu") for m in range(1, 12)])
     with engine.begin() as c:

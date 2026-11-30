@@ -72,6 +72,7 @@ describe("MerchantPage", () => {
     expect(within(chart).getByRole("img", { name: /money to and from trader joe's by month/i }))
       .toBeInTheDocument();
     const table = within(chart).getByRole("table");
+    expect(table.parentElement).toHaveClass("sr-only");
     expect(within(table).getAllByRole("row")).toHaveLength(25);
     expect(within(table).getByText("$42.10")).toBeInTheDocument();
   });
@@ -101,8 +102,24 @@ describe("MerchantPage", () => {
     expect(screen.getAllByText(dd("+$50.00")).length).toBeGreaterThan(0);
   });
 
+  it("lists pending charges for a merchant with no settled ones", async () => {
+    vi.spyOn(apiModule.api, "merchant").mockRejectedValue(new ApiError(404, "unknown_merchant"));
+    const spy = vi.spyOn(apiModule.api, "transactions")
+      .mockResolvedValue({ total: 1, rows: [{ ...txn, pending: true }] });
+    renderPage();
+    expect(await screen.findByText("No settled transactions from this merchant yet.")).toBeInTheDocument();
+    const panel = screen.getByRole("region", { name: "Transactions" });
+    expect(await within(panel).findByText("TRADER JOE'S #12")).toBeInTheDocument();
+    expect(within(panel).getByText("Pending")).toBeInTheDocument();
+    const call = spy.mock.calls[0][0];
+    expect(call).toMatchObject({ merchant: "Trader Joe's", offset: 0 });
+    const years = Number(call.end!.slice(0, 4)) - Number(call.start!.slice(0, 4));
+    expect(years).toBeGreaterThanOrEqual(4);
+  });
+
   it("explains an unknown merchant", async () => {
     vi.spyOn(apiModule.api, "merchant").mockRejectedValue(new ApiError(404, "unknown_merchant"));
+    vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 0, rows: [] });
     renderPage("/merchants/Nobody");
     expect(await screen.findByText("There are no transactions from that merchant."))
       .toBeInTheDocument();

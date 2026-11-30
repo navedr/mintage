@@ -24,6 +24,9 @@
   --chart-3: var(--copper);
   --chart-4: var(--plum);
   --chart-5: var(--slate);
+  /* Paler tints of treasury and copper for long series; each keeps at least 3:1 on paper. */
+  --chart-6: color-mix(in oklab, var(--treasury) 65%, var(--paper));
+  --chart-7: color-mix(in oklab, var(--copper) 80%, var(--paper));
 
   --muted-ink: color-mix(in oklab, var(--ink) 66%, var(--paper));
   --hairline: color-mix(in oklab, var(--ink) 13%, var(--paper));
@@ -64,6 +67,9 @@
   --seal: #e57b72;
   --plum: #c08ab0;
   --slate: #9aa6ae;
+  /* On dark paper the tints go lighter, toward ink. */
+  --chart-6: color-mix(in oklab, var(--treasury) 55%, var(--ink));
+  --chart-7: color-mix(in oklab, var(--copper) 55%, var(--ink));
   --raised: color-mix(in oklab, white 5%, var(--paper));
   --primary-foreground: #0b1410;
 }
@@ -88,6 +94,8 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-chart-7: var(--chart-7);
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);

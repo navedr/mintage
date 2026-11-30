@@ -18,6 +18,12 @@ export function Panel({ id, title, caption, aside, children }: {
   );
 }
 
+/** A chart's data table for screen readers. The wrapper is what hides it: `sr-only` on a
+ *  <table> itself doesn't shrink it, so a wide table would widen the page on phones. */
+export function SrTable({ children }: { children: ReactNode }) {
+  return <div className="sr-only"><table>{children}</table></div>;
+}
+
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="border-t py-6 text-muted-ink">{children}</p>;
 }

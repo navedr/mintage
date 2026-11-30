@@ -88,6 +88,7 @@ def test_recurring_charges(engine, seeded):
         out = tools.recurring_charges_impl(c, NOW)
         full = tools.recurring_charges_impl(c, NOW, include_income=True, include_stopped=True)
     assert ENVELOPE <= set(out) and "income" not in out and "stopped" not in out
+    assert out["rules_applied"]["configure_at"] == "/admin/settings/rules"
     assert out["monthly_total"] == "-15.99"
     charge = out["charges"][0]
     assert charge["merchant"] == "Netflix" and charge["cadence"] == "monthly"

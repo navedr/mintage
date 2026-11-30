@@ -41,6 +41,8 @@ describe("WorthALookPanel", () => {
     expect(first).toHaveTextContent("$123.45");
     expect(first).toHaveTextContent("Checking ••0001");
     expect(first).toHaveTextContent("3.4× your usual at Shop 0");
+    expect(within(first).getByRole("link", { name: "Shop 0" })).toHaveClass("[overflow-wrap:anywhere]");
+    expect(within(first).getByText("3.4× your usual at Shop 0")).toHaveClass("[overflow-wrap:anywhere]");
     expect(within(panel).getByRole("link", { name: "See all" }))
       .toHaveAttribute("href", "/transactions?alerts=1");
   });

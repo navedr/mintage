@@ -115,6 +115,8 @@ describe("InvestmentsPage", () => {
     expect(within(rows[2]).queryByRole("button")).toBeNull();
     const toggle = within(vti).getByRole("button", { name: /VTI in 2 accounts/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const controlled = toggle.getAttribute("aria-controls")!.split(" ");
+    expect(controlled).toHaveLength(2);
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     const split = within(table).getAllByRole("row");
@@ -122,6 +124,8 @@ describe("InvestmentsPage", () => {
     expect(split[2]).toHaveTextContent("Brokerage ••1111");
     expect(split[2]).toHaveTextContent("$7,000.00");
     expect(split[3]).toHaveTextContent("IRA ••2222");
+    expect(controlled.map((id) => document.getElementById(id))).toEqual([split[2], split[3]]);
+    expect(split[2].querySelector(".truncate")).toBeNull();
     fireEvent.click(toggle);
     expect(within(table).getAllByRole("row")).toHaveLength(4);
   });
@@ -149,6 +153,7 @@ describe("InvestmentsPage", () => {
     expect(within(income).getByText(dd("$3.00"))).toBeInTheDocument();
     expect(within(income).getByRole("img", { name: /dividends, interest and fees by month/i })).toBeInTheDocument();
     const t1 = within(income).getByRole("table");
+    expect(t1.parentElement).toHaveClass("sr-only");
     const r1 = within(t1).getAllByRole("row");
     expect(r1).toHaveLength(4);
     expect(r1[0]).toHaveTextContent("MonthDividendsInterestFees");

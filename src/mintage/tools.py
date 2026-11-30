@@ -347,8 +347,12 @@ def recurring_charges_impl(conn: Connection, now: datetime, *, include_income: b
                         " price_change is how much the latest amount moved from the one before"
                         " (positive = larger amount)"),
         "detection": ("Last 25 months of posted transactions by merchant: at least 3"
-                      " occurrences at a regular cadence with amounts within 20% of typical."),
+                      " occurrences at a regular cadence with amounts within 20% of the median;"
+                      " typical_amount is the median of the latest 3. Charges are outflows that"
+                      " count as spending and income is inflows that count as income under the"
+                      " spending rules, so card payments and transfers are left out by default."),
         "charges": [_recurring_item(it) for it in summary["out"]],
+        "rules_applied": store_settings.load_rules(conn).describe(),
     }
     if include_income:
         out["income"] = [_recurring_item(it) for it in summary["income"]]
@@ -366,7 +370,8 @@ def unusual_activity_impl(conn: Connection, now: datetime, *,
                    " merchant (at least $20, 3+ earlier charges in 12 months); first charge from"
                    " a merchant ($50+); the same amount at the same merchant on the same account"
                    " within 2 days; a recurring charge whose price went up. Spending rules are"
-                   " not applied."),
+                   " not applied, except that price increases only cover charges that count as"
+                   " spending."),
         "alerts": [{
             "kind": it["kind"], "date": it["date"], "merchant": it["merchant"],
             "amount": format_signed(-it["amount_cents"]), "currency": it["currency"],

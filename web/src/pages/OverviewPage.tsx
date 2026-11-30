@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router";
+import { Link } from "react-router";
 import { LoadState, PageHeader } from "@/components/Layout";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import { AccountsPanel } from "@/components/overview/AccountsPanel";
@@ -11,17 +11,14 @@ import { CurrencyNote } from "@/components/overview/shared";
 import { SpendingPanel } from "@/components/overview/SpendingPanel";
 import { WorthALookPanel } from "@/components/overview/WorthALookPanel";
 import { useOverview } from "@/hooks/useAdmin";
+import { usePeriodParam } from "@/hooks/usePeriod";
 import { api } from "@/lib/api";
 import { shortDate } from "@/lib/format";
-import { DEFAULT_PERIOD, isPeriodKey, periodRange, type PeriodKey } from "@/lib/period";
 
 const link = "text-treasury underline underline-offset-4";
 
 export function OverviewPage() {
-  const [params, setParams] = useSearchParams();
-  const periodParam = params.get("period");
-  const period: PeriodKey = isPeriodKey(periodParam) ? periodParam : DEFAULT_PERIOD;
-  const { start, end } = periodRange(period);
+  const { period, start, end, setPeriod } = usePeriodParam();
 
   const overview = useOverview();
   const dash = useQuery({
@@ -29,14 +26,6 @@ export function OverviewPage() {
     queryFn: () => api.dashboard({ start, end }),
     placeholderData: keepPreviousData,
   });
-
-  function setPeriod(k: PeriodKey) {
-    setParams((prev) => {
-      const sp = new URLSearchParams(prev);
-      if (k === DEFAULT_PERIOD) sp.delete("period"); else sp.set("period", k);
-      return sp;
-    }, { replace: true });
-  }
 
   const header = (
     <PageHeader title="Overview" aside={<PeriodPicker value={period} onChange={setPeriod} />}>

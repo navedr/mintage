@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import { Link } from "react-router";
 import {
   Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -9,7 +9,7 @@ import { LoadState, PageHeader } from "@/components/Layout";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import {
   CurrencyNote, Empty, Figure, Panel, RankedBars, Swatch, compactMoney, monthFull, monthTick,
-  useReducedMotion,
+  useReducedMotion, SrTable,
 } from "@/components/overview/shared";
 import { usePeriodParam } from "@/hooks/usePeriod";
 import { api } from "@/lib/api";
@@ -100,6 +100,8 @@ function HoldingRow({ h, currency, open, onToggle }: {
   h: InvestmentHolding; currency: string; open: boolean; onToggle: () => void;
 }) {
   const label = h.ticker ?? h.name;
+  const splitId = useId();
+  const rowIds = h.accounts.map((_, i) => `${splitId}-${i}`);
   return (
     <>
       <tr className="border-t align-baseline">
@@ -110,7 +112,7 @@ function HoldingRow({ h, currency, open, onToggle }: {
           )}
           <span className="block text-sm text-muted-ink sm:hidden">{sharePct(h.share)} of portfolio</span>
           {h.accounts.length > 1 && (
-            <button type="button" onClick={onToggle} aria-expanded={open}
+            <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={rowIds.join(" ")}
                     className="mt-0.5 inline-flex items-center gap-1 rounded-sm text-sm text-muted-ink outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ring">
               <span><span className="sr-only">{label} in </span>{plural(h.accounts.length, "account")}</span>
               <ChevronDown aria-hidden
@@ -134,10 +136,10 @@ function HoldingRow({ h, currency, open, onToggle }: {
         </td>
         <td className="figures hidden py-2.5 pl-3 text-right text-muted-ink sm:table-cell">{sharePct(h.share)}</td>
       </tr>
-      {open && h.accounts.map((a) => (
-        <tr key={a.account_id} className="text-sm text-muted-ink">
+      {h.accounts.length > 1 && h.accounts.map((a, i) => (
+        <tr key={a.account_id} id={rowIds[i]} hidden={!open} className="text-sm text-muted-ink">
           <td className="py-1.5 pr-2 pl-4">
-            <span className="block truncate">{a.name}{a.mask ? ` ••${a.mask}` : ""}</span>
+            <span className="block [overflow-wrap:anywhere]">{a.name}{a.mask ? ` ••${a.mask}` : ""}</span>
           </td>
           <td className="figures py-1.5 pl-3 text-right whitespace-nowrap">{money(a.value_cents, currency)}</td>
           <td className="hidden md:table-cell" />
@@ -285,7 +287,7 @@ function MonthlyPanel({ id, title, d, series, chartLabel, empty, extra }: {
               </BarChart>
             </ResponsiveContainer>
           </div>
-          <table className="sr-only">
+          <SrTable>
             <caption>{chartLabel}</caption>
             <thead>
               <tr>
@@ -301,7 +303,7 @@ function MonthlyPanel({ id, title, d, series, chartLabel, empty, extra }: {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </SrTable>
         </div>
       )}
     </Panel>

@@ -7,7 +7,7 @@ import { LoadState, PageHeader } from "@/components/Layout";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import {
   CurrencyNote, Empty, Figure, Panel, RankedBars, Swatch, compactMoney, monthFull, monthTick,
-  useReducedMotion, type BarItem,
+  useReducedMotion, type BarItem, SrTable,
 } from "@/components/overview/shared";
 import { usePeriodParam } from "@/hooks/usePeriod";
 import { api } from "@/lib/api";
@@ -20,13 +20,12 @@ import { cn } from "@/lib/utils";
 const REST = "Everything else";
 
 /**
- * Six categories plus the rest: the four strong chart hues, then paler tints of the first and
- * third so neighbours in the stack stay apart; the rest is slate, the quietest.
+ * Six categories plus the rest: the four strong chart hues, then the theme's paler tints of
+ * treasury and copper (--chart-6/7) so neighbours in the stack stay apart; the rest is slate.
  */
 const SERIES_COLORS = [
   "var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)",
-  "color-mix(in oklab, var(--chart-1) 45%, var(--paper))",
-  "color-mix(in oklab, var(--chart-3) 45%, var(--paper))",
+  "var(--chart-6)", "var(--chart-7)",
 ];
 const REST_COLOR = "var(--slate)";
 
@@ -134,7 +133,7 @@ function TrendPanel({ d }: { d: Spending }) {
               </li>
             ))}
           </ul>
-          <table className="sr-only">
+          <SrTable>
             <caption>Spending by month and category, last 12 months</caption>
             <thead>
               <tr>
@@ -150,7 +149,7 @@ function TrendPanel({ d }: { d: Spending }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </SrTable>
         </div>
       )}
     </Panel>

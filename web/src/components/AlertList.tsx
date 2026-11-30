@@ -45,8 +45,8 @@ export function AlertList({ items, onDismiss }: { items: Alert[]; onDismiss: (ke
             className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 py-3 sm:grid-cols-[4.5rem_minmax(0,1fr)_auto_auto] sm:items-baseline">
           <span className="figures text-sm text-muted-ink max-sm:col-span-2">{shortDate(a.date)}</span>
           <div className="min-w-0">
-            <MerchantLink name={a.merchant} className="font-medium" />
-            <div className="text-sm text-muted-ink">{a.reason}</div>
+            <MerchantLink name={a.merchant} className="font-medium [overflow-wrap:anywhere]" />
+            <div className="text-sm text-muted-ink [overflow-wrap:anywhere]">{a.reason}</div>
             <div className="truncate text-sm text-muted-ink">
               {a.account_name}{a.account_mask ? ` ••${a.account_mask}` : ""}
             </div>

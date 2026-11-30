@@ -98,14 +98,14 @@ function PhoneBar() {
           Menu
         </DialogPrimitive.Trigger>
         <DialogPrimitive.Portal>
-          <DialogPrimitive.Overlay className="drawer-scrim fixed inset-0 z-50 bg-ink/35 dark:bg-paper/75" />
+          <DialogPrimitive.Overlay className="drawer-scrim fixed inset-0 z-50 bg-ink/35 dark:bg-black/60" />
           <DialogPrimitive.Content
             id={drawerId}
             aria-describedby={undefined}
-            className="drawer-panel fixed inset-y-0 left-0 z-50 flex w-[min(18.5rem,calc(100vw-3.5rem))] flex-col
-                       overflow-y-auto border-r border-hairline-strong bg-paper px-3 pt-3 pb-4 outline-none">
+            className="drawer-panel fixed inset-y-0 left-0 z-50 flex h-dvh max-h-dvh w-[min(18.5rem,calc(100vw-3.5rem))]
+                       flex-col overflow-hidden border-r border-hairline-strong bg-paper px-3 pt-3 pb-4 outline-none">
             <DialogPrimitive.Title className="sr-only">Menu</DialogPrimitive.Title>
-            <div className="mb-5 flex items-center justify-between pl-1">
+            <div className="mb-5 flex shrink-0 items-center justify-between pl-1">
               <Wordmark />
               <DialogPrimitive.Close aria-label="Close menu"
                 className="grid size-9 place-items-center rounded-md text-muted-ink transition-colors
@@ -113,10 +113,11 @@ function PhoneBar() {
                 <X className="size-[1.15rem]" aria-hidden />
               </DialogPrimitive.Close>
             </div>
-            <nav aria-label="Menu" className="flex flex-col gap-0.5">
+            {/* Only the links scroll; the switch and Log out stay pinned to the bottom. */}
+            <nav aria-label="Menu" className="-mx-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1">
               <NavLinks onNavigate={close} />
             </nav>
-            <div className="mt-auto flex flex-col gap-2 border-t pt-4">
+            <div className="mt-4 flex shrink-0 flex-col gap-2 border-t pt-4">
               <ThemeSwitch className="w-full" />
               <button type="button" onClick={logout} className={logoutClass}>
                 <LogOut className="size-4" aria-hidden />
@@ -162,7 +163,7 @@ export function PageHeader({ title, children, aside }: {
   return (
     <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
       <div className="max-w-[62ch]">
-        <h1 className="text-[1.7rem] leading-tight font-semibold tracking-tight">{title}</h1>
+        <h1 className="text-[1.7rem] leading-tight font-semibold tracking-tight [overflow-wrap:anywhere]">{title}</h1>
         {children && <p className="mt-1.5 text-muted-ink">{children}</p>}
       </div>
       {aside}

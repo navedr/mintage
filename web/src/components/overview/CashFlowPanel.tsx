@@ -4,7 +4,7 @@ import {
 import { money, signedMoney } from "@/lib/format";
 import type { CashFlowMonth, CurrencyBlock } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { Empty, Figure, Panel, Swatch, compactMoney, useReducedMotion } from "./shared";
+import { Empty, Figure, Panel, Swatch, compactMoney, useReducedMotion, SrTable } from "./shared";
 
 const monthShort = new Intl.DateTimeFormat("en", { month: "short" });
 const monthLong = new Intl.DateTimeFormat("en", { month: "long", year: "numeric" });
@@ -110,7 +110,7 @@ export function CashFlowPanel({ block, periodStart }: { block?: CurrencyBlock; p
             </BarChart>
           </ResponsiveContainer>
         </div>
-        <table className="sr-only">
+        <SrTable>
           <caption>Money in and out by month, last 12 months</caption>
           <thead>
             <tr><th scope="col">Month</th><th scope="col">Money out</th><th scope="col">Money in</th></tr>
@@ -124,7 +124,7 @@ export function CashFlowPanel({ block, periodStart }: { block?: CurrencyBlock; p
               </tr>
             ))}
           </tbody>
-        </table>
+        </SrTable>
         <p className="mt-2 text-sm text-muted-ink">
           Last 12 months. Months before the chosen period are dimmed.
         </p>

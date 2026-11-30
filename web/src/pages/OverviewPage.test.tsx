@@ -93,6 +93,7 @@ describe("OverviewPage", () => {
     expect(within(cash).getByRole("img", { name: /money in and out for the last 12 months/i }))
       .toBeInTheDocument();
     const table = within(cash).getByRole("table", { name: /money in and out by month/i });
+    expect(table.parentElement).toHaveClass("sr-only");
     expect(within(table).getAllByRole("row")).toHaveLength(13);
     expect(dash).toHaveBeenCalledWith(expect.objectContaining({ start: expect.any(String) }));
 

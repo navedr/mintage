@@ -57,6 +57,7 @@ describe("CategoryPage", () => {
     const chart = screen.getByRole("region", { name: "Last 24 months" });
     expect(within(chart).getByRole("img", { name: /food and drink spending by month/i })).toBeInTheDocument();
     expect(within(within(chart).getByRole("table")).getAllByRole("row")).toHaveLength(25);
+    expect(within(chart).getByRole("table").parentElement).toHaveClass("sr-only");
 
     const subs = screen.getByRole("list", { name: "Sub-categories" });
     expect(within(subs).getByText("Groceries")).toBeInTheDocument();

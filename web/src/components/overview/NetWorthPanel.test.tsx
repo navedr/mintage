@@ -46,6 +46,7 @@ describe("NetWorthPanel", () => {
     expect(within(panel).getByText("Amounts in EUR aren't included.")).toBeInTheDocument();
 
     const table = within(panel).getByRole("table", { name: /net worth by date/i });
+    expect(table.parentElement).toHaveClass("sr-only");
     const rows = within(table).getAllByRole("row");
     expect(rows).toHaveLength(7);
     expect(rows[1]).toHaveTextContent("Sep 1, 2026");

@@ -67,6 +67,21 @@ describe("SpendingPage", () => {
       .toHaveAttribute("href", "/spending/TRANSPORTATION");
   });
 
+  it("colours the trend with theme tokens only", async () => {
+    const keys = ["A_A", "B_B", "C_C", "D_D", "E_E", "F_F", "Everything else"];
+    renderPage("/spending", {
+      ...data, trend: { months, series: keys.map((key) => ({ key, cents: months.map(() => 100) })) },
+    });
+    const panel = await screen.findByRole("region", { name: "Monthly trend" });
+    const legend = within(panel).getByRole("list", { name: "Categories in the chart" });
+    const colors = within(legend).getAllByRole("listitem")
+      .map((li) => (li.querySelector("span[aria-hidden]") as HTMLElement).style.background);
+    expect(colors).toEqual([
+      "var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)",
+      "var(--chart-6)", "var(--chart-7)", "var(--slate)",
+    ]);
+  });
+
   it("draws the monthly trend with a legend and a text table", async () => {
     renderPage();
     const panel = await screen.findByRole("region", { name: "Monthly trend" });
@@ -75,6 +90,7 @@ describe("SpendingPage", () => {
     expect(within(legend).getAllByRole("listitem").map((li) => li.textContent))
       .toEqual(["Food and drink", "Transportation", "Everything else"]);
     const table = within(panel).getByRole("table", { name: /spending by month and category/i });
+    expect(table.parentElement).toHaveClass("sr-only");
     expect(within(table).getAllByRole("row")).toHaveLength(13);
     expect(within(table).getByRole("columnheader", { name: "Everything else" })).toBeInTheDocument();
     expect(within(table).getByText("$123.45")).toBeInTheDocument();

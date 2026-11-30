@@ -85,7 +85,8 @@ export function TransactionsPage() {
   const showAlerts = params.get("alerts") === "1";
   const withoutAlerts = new URLSearchParams(params);
   withoutAlerts.delete("alerts");
-  const hideHref = withoutAlerts.size ? `/transactions?${withoutAlerts}` : "/transactions";
+  const rest = withoutAlerts.toString(); // not .size: Safari before 17 lacks it
+  const hideHref = rest ? `/transactions?${rest}` : "/transactions";
 
   const overview = useOverview();
   // An id the owner can't see (stale link, hidden account) counts as "All accounts".
