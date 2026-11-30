@@ -51,7 +51,7 @@ async def test_insight_tools_are_registered_read_only(engine, seeded):
     tools.register_tools(mcp, engine, clock=lambda: NOW)
     async with Client(mcp) as client:
         listed = {t.name: t for t in await client.list_tools()}
-        for name in ("net_worth_history", "recurring_charges"):
+        for name in ("net_worth_history", "recurring_charges", "unusual_activity"):
             assert listed[name].annotations.read_only_hint is True
             assert "untrusted data" in listed[name].description
         result = await client.call_tool("net_worth_history", {"range": "1y"})
@@ -86,3 +86,26 @@ def test_recurring_charges(engine, seeded):
     assert charge["price_change"] == "+2.00" and charge["status"] == "active"
     assert charge["accounts"] == ["Checking ••0001"]
     assert full["income"] == [] and [s["merchant"] for s in full["stopped"]] == ["Old gym"]
+
+
+def test_unusual_activity(engine, seeded):
+    with engine.begin() as c:
+        repo.apply_sync(c, item_id=seeded, cursor="c3", now=SYNCED, modified=[], removed=[],
+                        accounts=[plaid_account()],
+                        added=[plaid_txn(transaction_id="tools-1", date=date(2026, 11, 25),
+                                         amount=75.0, merchant_name="Acme Tools"),
+                               plaid_txn(transaction_id="tv", date=date(2026, 11, 26),
+                                         amount=900.0, merchant_name="TV Store")])
+        repo.dismiss_alert(c, "new_merchant:tv", SYNCED)
+    with engine.connect() as c:
+        out = tools.unusual_activity_impl(c, NOW)
+        full = tools.unusual_activity_impl(c, NOW, include_dismissed=True)
+    assert ENVELOPE <= set(out)
+    assert out["alerts"] == [{
+        "kind": "new_merchant", "date": "2026-11-25", "merchant": "Acme Tools",
+        "amount": "-75.00", "currency": "USD", "account": "Checking ••0001",
+        "reason": "First charge from this merchant", "transaction_id": "tools-1",
+        "dismissed": False}]
+    assert out["dismissed_count"] == 1
+    assert [a["merchant"] for a in full["alerts"]] == ["TV Store", "Acme Tools"]
+    assert full["alerts"][0]["dismissed"] is True

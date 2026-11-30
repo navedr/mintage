@@ -132,7 +132,8 @@ async def test_registered_tools_are_read_only(engine, seeded):
         assert {t.name for t in listed} == {"list_accounts", "search_transactions",
                                             "spending_summary", "connection_status",
                                             "portfolio_holdings", "investment_activity",
-                                            "net_worth_history", "recurring_charges"}
+                                            "net_worth_history", "recurring_charges",
+                                            "unusual_activity"}
         assert all(t.annotations and t.annotations.read_only_hint for t in listed)
         assert all("untrusted" in (t.description or "") for t in listed)
         result = await client.call_tool("search_transactions", {"merchant": "whole"})

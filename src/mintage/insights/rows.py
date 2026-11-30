@@ -8,7 +8,8 @@ from datetime import date, timedelta
 
 from sqlalchemy import Connection, func, select
 
-from mintage.insights import networth, recurring
+from mintage.insights import alerts, networth, recurring
+from mintage.store import repo
 from mintage.store.queries import _visible_account_conds
 from mintage.store.schema import accounts as a
 from mintage.store.schema import balance_snapshots as bs
@@ -100,3 +101,13 @@ def recurring_items(conn: Connection, today: date) -> tuple[list[dict], list[dic
 def recurring_summary(conn: Connection, today: date) -> dict:
     items, txns = recurring_items(conn, today)
     return recurring.summarize(items, txns)
+
+
+def alert_list(conn: Connection, today: date, include_dismissed: bool) -> dict:
+    items, txns = recurring_items(conn, today)
+    found = alerts.find(txns, items, today)
+    dismissed = repo.dismissed_keys(conn)
+    for it in found:
+        it["dismissed"] = it["key"] in dismissed
+    return {"items": [it for it in found if include_dismissed or not it["dismissed"]],
+            "dismissed_count": sum(1 for it in found if it["dismissed"])}

@@ -356,6 +356,29 @@ def recurring_charges_impl(conn: Connection, now: datetime, *, include_income: b
     return {**out, **_envelope(conn, now)}
 
 
+def unusual_activity_impl(conn: Connection, now: datetime, *,
+                          include_dismissed: bool = False) -> dict:
+    found = rows.alert_list(conn, now.date(), include_dismissed)
+    return {
+        "window_days": 30,
+        "checks": ("Posted charges in the last 30 days: more than 3x the usual amount at that"
+                   " merchant (at least $20, 3+ earlier charges in 12 months); first charge from"
+                   " a merchant ($50+); the same amount at the same merchant on the same account"
+                   " within 2 days; a recurring charge whose price went up. Spending rules are"
+                   " not applied."),
+        "alerts": [{
+            "kind": it["kind"], "date": it["date"], "merchant": it["merchant"],
+            "amount": format_signed(-it["amount_cents"]), "currency": it["currency"],
+            "account": _acct_label(it["account_name"], it["account_mask"]),
+            "reason": it["reason"], "transaction_id": it["key"].split(":", 1)[1],
+            "dismissed": it["dismissed"],
+        } for it in found["items"]],
+        "dismissed_count": found["dismissed_count"],
+        "dismissing": "The owner marks alerts as fine in the admin app; this tool can't.",
+        **_envelope(conn, now),
+    }
+
+
 RO = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
                      openWorldHint=False)
 
@@ -452,3 +475,11 @@ def register_tools(mcp: FastMCP, engine: Engine,
     def recurring_charges(include_income: bool = False, include_stopped: bool = False) -> dict:
         return run(recurring_charges_impl, include_income=include_income,
                    include_stopped=include_stopped)
+
+    @mcp.tool(annotations=RO, description=(
+        "Unusual activity worth a look in the last 30 days: charges far above the usual at a"
+        " merchant, first charges from new merchants, possible duplicate charges and recurring"
+        " price increases, newest first. Alerts the owner marked as fine are left out unless"
+        " include_dismissed=true." + NOTES))
+    def unusual_activity(include_dismissed: bool = False) -> dict:
+        return run(unusual_activity_impl, include_dismissed=include_dismissed)

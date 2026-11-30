@@ -97,7 +97,7 @@ def test_transactions_filters(ctx, engine):
 def test_insights_endpoints_require_session(ctx):
     client, _ = ctx
     client.cookies.clear()
-    for path in ("net-worth", "recurring"):
+    for path in ("net-worth", "recurring", "alerts"):
         assert client.get(f"/admin/api/{path}").status_code == 401
 
 
@@ -154,3 +154,63 @@ def test_recurring(ctx, engine):
     assert [i["merchant"] for i in body["income"]] == ["ACME PAYROLL"]
     assert body["stopped"] == []
     assert deps.gateway.calls == []
+
+
+def csrf_headers(client, deps):
+    session = deps.sessions.lookup(client.cookies.get(SESSION_COOKIE))
+    return {"origin": "https://testserver", "x-csrf-token": session.csrf_token}
+
+
+def test_alerts_and_dismissal(ctx, engine):
+    client, deps = ctx
+    add_txns(engine, [plaid_txn(transaction_id="tools-1", date=date(2026, 11, 20), amount=75.0,
+                                merchant_name="Acme Tools")])
+    body = client.get("/admin/api/alerts").json()
+    assert set(body) == {"items", "dismissed_count"} and body["dismissed_count"] == 0
+    item = next(i for i in body["items"] if i["key"] == "new_merchant:tools-1")
+    assert item["reason"] == "First charge from this merchant" and item["amount_cents"] == 7500
+    assert item["dismissed"] is False
+
+    r = client.post("/admin/api/alerts/new_merchant:tools-1/dismiss",
+                    headers=csrf_headers(client, deps))
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    body = client.get("/admin/api/alerts").json()
+    assert "new_merchant:tools-1" not in {i["key"] for i in body["items"]}
+    assert body["dismissed_count"] == 1
+    shown = client.get("/admin/api/alerts?include_dismissed=1").json()
+    again = next(i for i in shown["items"] if i["key"] == "new_merchant:tools-1")
+    assert again["dismissed"] is True
+    assert deps.gateway.calls == []
+
+
+def test_dismiss_requires_csrf_and_origin(ctx):
+    client, deps = ctx
+    url = "/admin/api/alerts/large:t001/dismiss"
+    assert client.post(url).status_code == 403
+    assert client.post(url, headers={"origin": "https://evil.example",
+                                     "x-csrf-token": csrf_headers(client, deps)["x-csrf-token"]}
+                       ).status_code == 403
+    client.cookies.clear()
+    assert client.post(url).status_code == 401
+
+
+@pytest.mark.parametrize("key", ["weird:t1", "large:", "large:a b", "large:" + "x" * 129,
+                                 "large:t1:extra"])
+def test_dismiss_validates_the_key(ctx, key):
+    client, deps = ctx
+    r = client.post(f"/admin/api/alerts/{key}/dismiss", headers=csrf_headers(client, deps))
+    assert r.status_code == 400 and " " in r.json()["error"]
+
+
+def test_dismiss_stores_unknown_but_valid_keys(ctx, engine):
+    client, deps = ctx
+    r = client.post("/admin/api/alerts/duplicate:not-a-txn_1/dismiss",
+                    headers=csrf_headers(client, deps))
+    assert r.status_code == 200
+    with engine.connect() as c:
+        assert repo.dismissed_keys(c) == {"duplicate:not-a-txn_1"}
+
+
+def test_alerts_rejects_bad_flag(ctx):
+    client, _ = ctx
+    assert client.get("/admin/api/alerts?include_dismissed=maybe").status_code == 400

@@ -165,3 +165,9 @@ investment_transactions = Table(
     Index("ix_invtxn_date", "date"),
     Index("ix_invtxn_account", "account_id"),
 )
+
+dismissed_alerts = Table(
+    "dismissed_alerts", metadata,
+    Column("alert_key", String, primary_key=True),     # "<kind>:<transaction id>"
+    Column("dismissed_at", String, nullable=False),
+)

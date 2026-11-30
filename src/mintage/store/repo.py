@@ -7,7 +7,14 @@ from sqlalchemy import Connection, Row, RowMapping, case, delete, select, update
 from mintage.money import to_cents, to_decimal_str
 from mintage.store import dialect
 from mintage.store.schema import accounts as accounts_t
-from mintage.store.schema import balance_snapshots, items, meta, sync_runs, transactions
+from mintage.store.schema import (
+    balance_snapshots,
+    dismissed_alerts,
+    items,
+    meta,
+    sync_runs,
+    transactions,
+)
 from mintage.store.schema import holdings as holdings_t
 from mintage.store.schema import investment_transactions as inv_txns_t
 from mintage.store.schema import securities as securities_t
@@ -302,3 +309,14 @@ def list_accounts_for_admin(conn: Connection) -> list[RowMapping]:
         .order_by(items.c.institution_name, accounts_t.c.name)
     )
     return list(conn.execute(stmt).mappings().all())
+
+
+# ---- dismissed alerts --------------------------------------------------------
+
+def dismiss_alert(conn: Connection, key: str, now: str) -> None:
+    dialect.insert_ignore(conn, dismissed_alerts, key=["alert_key"],
+                          row={"alert_key": key, "dismissed_at": now})
+
+
+def dismissed_keys(conn: Connection) -> set[str]:
+    return set(conn.execute(select(dismissed_alerts.c.alert_key)).scalars())

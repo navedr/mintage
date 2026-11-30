@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 
 from fastmcp import FastMCP
@@ -9,15 +10,18 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from mintage.admin.deps import AdminDeps, api_guard, json_error
+from mintage.clock import iso
 from mintage.dashboard import build_dashboard
 from mintage.insights import networth, rows
-from mintage.store import queries
+from mintage.store import queries, repo
 from mintage.store import settings as store_settings
 from mintage.store.queries import TxnFilter
 
 PAGE_SIZE = 50
 MAX_RANGE = timedelta(days=366 * 5)
 MAX_OFFSET = 100_000
+ALERT_KEY_RE = re.compile(r"^(large|new_merchant|duplicate|price_increase):[A-Za-z0-9_-]{1,128}$")
+FLAGS = {"": False, "0": False, "false": False, "1": True, "true": True}
 
 
 def parse_period(request: Request) -> tuple[date, date] | JSONResponse:
@@ -95,3 +99,26 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
             return guard
         with deps.engine.connect() as conn:
             return JSONResponse(rows.recurring_summary(conn, deps.clock().date()))
+
+    @mcp.custom_route("/admin/api/alerts", methods=["GET"])
+    async def alert_list(request: Request):
+        guard = api_guard(deps, request, mutate=False)
+        if isinstance(guard, JSONResponse):
+            return guard
+        include = FLAGS.get(request.query_params.get("include_dismissed", ""))
+        if include is None:
+            return json_error(400, "include_dismissed must be 0 or 1.")
+        with deps.engine.connect() as conn:
+            return JSONResponse(rows.alert_list(conn, deps.clock().date(), include))
+
+    @mcp.custom_route("/admin/api/alerts/{key}/dismiss", methods=["POST"])
+    async def dismiss_alert(request: Request):
+        guard = api_guard(deps, request, mutate=True)
+        if isinstance(guard, JSONResponse):
+            return guard
+        key = request.path_params["key"]
+        if not ALERT_KEY_RE.fullmatch(key):
+            return json_error(400, "That isn't an alert that can be dismissed.")
+        with deps.engine.begin() as conn:
+            repo.dismiss_alert(conn, key, iso(deps.clock()))
+        return JSONResponse({"ok": True})
