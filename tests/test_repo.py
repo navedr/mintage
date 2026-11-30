@@ -1,3 +1,5 @@
+from datetime import date
+
 from sqlalchemy import select
 
 from mintage.store import repo
@@ -157,3 +159,26 @@ def test_apply_sync_without_accounts_records_nothing(engine, cipher):
         repo.apply_sync(c, item_id=item_id, accounts=[], added=[], modified=[], removed=[],
                         cursor="c", now="2026-11-29T01:00:00+00:00")
     assert _snapshots(engine) == []
+
+
+def test_quiet_sync_still_snapshots_stored_balances(engine, cipher):
+    # /transactions/sync omits accounts when nothing changed; the stored balance is snapshotted.
+    item_id = seed_item(engine, cipher)
+    with engine.begin() as c:
+        repo.apply_sync(c, item_id=item_id, accounts=[plaid_account()], added=[], modified=[],
+                        removed=[], cursor="c", now="2026-11-29T01:00:00+00:00")
+        repo.apply_sync(c, item_id=item_id, accounts=[], added=[], modified=[], removed=[],
+                        cursor="d", now="2026-11-30T01:00:00+00:00")
+    assert [(r["date"], r["current_cents"]) for r in _snapshots(engine)] == [
+        ("2026-11-29", 120050), ("2026-11-30", 120050)]
+
+
+def test_investments_sync_snapshots_balances(engine, cipher):
+    item_id = seed_item(engine, cipher)
+    acct = plaid_account(account_id="acc-inv", type="investment", subtype="brokerage")
+    with engine.begin() as c:
+        repo.apply_investments(c, item_id=item_id, accounts=[acct], securities=[], holdings=[],
+                               transactions=[], window_start=date(2026, 1, 1),
+                               window_end=date(2026, 11, 29), now="2026-11-29T02:00:00+00:00")
+    assert [(r["account_id"], r["date"]) for r in _snapshots(engine)] == [
+        ("acc-inv", "2026-11-29")]

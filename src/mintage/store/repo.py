@@ -120,16 +120,17 @@ def _account_row(item_id: int, a: dict, now: str) -> dict:
     }
 
 
-def _snapshot_row(account_row: dict, now: str) -> dict:
-    return {
-        "account_id": account_row["plaid_account_id"],
-        "date": now[:10],
-        "current_cents": account_row["balance_current_cents"],
-        "available_cents": account_row["balance_available_cents"],
-        "limit_cents": account_row["balance_limit_cents"],
-        "currency": account_row["currency"],
-        "captured_at": now,
-    }
+def record_balance_snapshots(conn: Connection, item_id: int, now: str) -> None:
+    """Snapshot every stored balance of the item for today's UTC date (later syncs that day
+    overwrite). Reads the accounts table, not the Plaid response: /transactions/sync only
+    returns accounts that had new transactions, so a quiet day would otherwise record nothing."""
+    rows = conn.execute(select(accounts_t).where(accounts_t.c.item_id == item_id)).mappings()
+    dialect.upsert(conn, balance_snapshots, key=["account_id", "date"], rows=[{
+        "account_id": r["plaid_account_id"], "date": now[:10],
+        "current_cents": r["balance_current_cents"],
+        "available_cents": r["balance_available_cents"],
+        "limit_cents": r["balance_limit_cents"], "currency": r["currency"], "captured_at": now,
+    } for r in rows])
 
 
 def _txn_row(t: dict) -> dict:
@@ -203,6 +204,7 @@ def apply_investments(conn: Connection, *, item_id: int, accounts: list[dict],
     unique_accts = {a["account_id"]: a for a in accounts}.values()
     _upsert(conn, accounts_t, "plaid_account_id",
             [_account_row(item_id, a, now) for a in unique_accts])
+    record_balance_snapshots(conn, item_id, now)  # investments refresh balances too
     unique_secs = {s["security_id"]: s for s in securities}.values()
     _upsert(conn, securities_t, "security_id", [_security_row(s, now) for s in unique_secs])
     item_accounts = select(accounts_t.c.plaid_account_id).where(accounts_t.c.item_id == item_id)
@@ -227,9 +229,7 @@ def apply_sync(conn: Connection, *, item_id: int, accounts: list[dict], added: l
     account_rows = [_account_row(item_id, a, now) for a in accounts]
     # `hidden` is not in the row dicts, so the upsert preserves it.
     _upsert(conn, accounts_t, "plaid_account_id", account_rows)
-    # One balance snapshot per account per UTC day; a later sync the same day overwrites it.
-    dialect.upsert(conn, balance_snapshots, key=["account_id", "date"],
-                   rows=[_snapshot_row(r, now) for r in account_rows])
+    record_balance_snapshots(conn, item_id, now)
     _upsert(conn, transactions, "plaid_transaction_id", [_txn_row(t) for t in added + modified])
     removed_ids = [r["transaction_id"] for r in removed]
     if removed_ids:
