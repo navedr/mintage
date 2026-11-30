@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ChartArea, Landmark, ListChecks, LogOut, SlidersHorizontal, Wallet } from "lucide-react";
+import { ChartArea, Landmark, ListChecks, LogOut, Receipt, SlidersHorizontal, Wallet } from "lucide-react";
 import { NavLink, Outlet } from "react-router";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -12,7 +12,7 @@ const links = [
 ];
 
 /*
- * Phone: a two-row top bar. Row one is the wordmark and Log out; row two is a five-up tab strip
+ * Phone: a two-row top bar. Row one is the wordmark and Log out; row two is a six-up tab strip
  * (icon over a short label) that always fits 390px, Dashboards included as a muted, inert tab.
  * Desktop (md+): a left sidebar with full labels and Log out pinned to the bottom.
  */
@@ -41,7 +41,7 @@ export function Layout() {
         </div>
 
         <nav aria-label="Main"
-             className="col-span-2 row-start-2 grid grid-cols-5 gap-0.5 md:flex md:flex-1 md:flex-col">
+             className="col-span-2 row-start-2 grid grid-cols-6 gap-0.5 md:flex md:flex-1 md:flex-col">
           {links.map(({ to, label, short, icon: Icon, end }) => (
             <NavLink key={to} to={to} end={end}
               className={({ isActive }) => cn(
@@ -63,6 +63,16 @@ export function Layout() {
               <span aria-hidden className="text-xs max-md:hidden">Coming later</span>
             </span>
           </span>
+          <NavLink to="/transactions"
+            className={({ isActive }) => cn(
+              tab,
+              isActive
+                ? "bg-treasury/10 font-semibold text-treasury"
+                : "text-muted-ink hover:bg-accent hover:text-ink")}>
+            <Receipt className="size-[1.15rem] md:size-4" aria-hidden />
+            <span className="truncate md:hidden">Activity</span>
+            <span className="max-md:hidden">Transactions</span>
+          </NavLink>
         </nav>
 
         <button type="button" onClick={logout}

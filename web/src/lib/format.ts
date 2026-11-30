@@ -109,3 +109,31 @@ const TRIGGER_PHRASE: Record<string, string> = {
 export function triggerPhrase(trigger: string): string {
   return TRIGGER_PHRASE[trigger] ?? `by ${humanize(trigger).toLowerCase()}`;
 }
+
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+/** Cents as currency text: "$1,234.56". An unknown currency code falls back to USD plus the code. */
+export function money(cents: number, currency?: string | null): string {
+  try {
+    return new Intl.NumberFormat("en-US", { style: "currency", currency: currency ?? "USD" })
+      .format(cents / 100);
+  } catch {
+    return `${usd.format(cents / 100)} ${currency}`;
+  }
+}
+
+/** "+$1.00" for money in, "−$1.00" (true minus sign) for money out, "$0.00" for zero. */
+export function signedMoney(cents: number, currency?: string | null): string {
+  if (cents === 0) return money(0, currency);
+  const text = money(Math.abs(cents), currency);
+  return `${cents > 0 ? "+" : "−"}${text}`;
+}
+
+const txnDayFmt = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
+
+/** "2026-11-28" -> "Nov 28" (parsed as a local date, so no timezone drift). */
+export function shortDate(ymd: string): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  if (!y || !m || !d) return ymd;
+  return txnDayFmt.format(new Date(y, m - 1, d));
+}

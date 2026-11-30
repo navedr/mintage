@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialsColor, shortDateTime } from "./format";
+import { initialsColor, money, shortDateTime, signedMoney } from "./format";
 
 describe("initialsColor", () => {
   it("uses white on a dark brand colour", () => {
@@ -33,5 +33,18 @@ describe("shortDateTime", () => {
 
   it("describes a run that has not finished", () => {
     expect(shortDateTime(null)).toBe("Still running");
+  });
+});
+
+describe("money", () => {
+  it("formats cents", () => {
+    expect(money(123456)).toBe("$1,234.56");
+    expect(money(-500, "USD")).toBe("-$5.00");
+    expect(money(1000, "CAD")).toBe("CA$10.00");
+  });
+  it("signs amounts", () => {
+    expect(signedMoney(100)).toBe("+$1.00");
+    expect(signedMoney(-100)).toBe("\u2212$1.00");
+    expect(signedMoney(0)).toBe("$0.00");
   });
 });

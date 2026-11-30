@@ -1,0 +1,90 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as apiModule from "@/lib/api";
+import type { Overview, TxnRow } from "@/lib/types";
+import { TransactionsPage } from "./TransactionsPage";
+
+const overview: Overview = {
+  plaid_env: "sandbox", slots_used: 1, slots_cap: 10, runs: [],
+  items: [{ id: 1, institution: "Chase", status: "ok", error_code: null, last_success_at: null,
+            account_count: 2, logo: null, brand_color: null, investments: null }],
+  accounts: [
+    { id: "acc-1", institution: "Chase", name: "Checking", mask: "0001", type: "depository",
+      subtype: "checking", hidden: false },
+    { id: "acc-h", institution: "Chase", name: "Secret", mask: "9999", type: "depository",
+      subtype: "savings", hidden: true },
+  ],
+};
+
+function txn(i: number, over: Partial<TxnRow> = {}): TxnRow {
+  return {
+    id: `t${i}`, date: "2026-11-28", amount_cents: 1000, currency: "USD", name: `RAW ${i}`,
+    merchant_name: null, category_primary: "FOOD_AND_DRINK", category_detailed: null, pending: false,
+    account_id: "acc-1", account_name: "Checking", account_mask: "0001", institution: "Chase", ...over,
+  };
+}
+
+function renderPage(url = "/transactions") {
+  vi.spyOn(apiModule.api, "overview").mockResolvedValue(overview);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[url]}><TransactionsPage /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("TransactionsPage", () => {
+  it("renders rows with pending tag, signed amounts and the raw name under a merchant", async () => {
+    vi.spyOn(apiModule.api, "transactions").mockResolvedValue({
+      total: 3,
+      rows: [
+        txn(1, { amount_cents: 4210, merchant_name: "Starbucks", name: "STARBUCKS #123", pending: true }),
+        txn(2, { amount_cents: -100000, name: "Payroll", category_primary: "INCOME" }),
+        txn(3, { amount_cents: 4210, merchant_name: "Trader Joe's", name: "Trader Joe's" }),
+      ],
+    });
+    renderPage();
+    expect(await screen.findByText("Starbucks")).toBeInTheDocument();
+    expect(screen.getByText("STARBUCKS #123")).toBeInTheDocument();
+    expect(screen.getByText("Pending")).toBeInTheDocument();
+    expect(screen.getByText("+$1,000.00")).toBeInTheDocument();
+    expect(screen.getAllByText("−$42.10")).toHaveLength(2);
+    expect(screen.getAllByText("Trader Joe's")).toHaveLength(1);
+    expect(screen.getByText("3 transactions")).toBeInTheDocument();
+  });
+
+  it("offers visible accounts only", async () => {
+    vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 1, rows: [txn(1)] });
+    renderPage();
+    const select = await screen.findByRole("combobox", { name: "Account" });
+    expect(within(select).getByRole("option", { name: "Checking ••0001" })).toBeInTheDocument();
+    expect(within(select).queryByRole("option", { name: /Secret/ })).not.toBeInTheDocument();
+    expect(within(select).getByRole("option", { name: "All accounts" })).toBeInTheDocument();
+  });
+
+  it("loads the next page from the current offset", async () => {
+    const spy = vi.spyOn(apiModule.api, "transactions").mockImplementation(async (p) => ({
+      total: 61,
+      rows: Array.from({ length: p.offset ? 11 : 50 }, (_, i) => txn((p.offset ?? 0) + i)),
+    }));
+    renderPage();
+    const more = await screen.findByRole("button", { name: "Load 11 more" });
+    await userEvent.click(more);
+    await screen.findByText("61 transactions");
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 50 }));
+    expect(screen.queryByRole("button", { name: /load/i })).not.toBeInTheDocument();
+  });
+
+  it("explains an empty search and lets you clear it", async () => {
+    vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 0, rows: [] });
+    renderPage("/transactions?q=zzz");
+    expect(await screen.findByText("Nothing matches “zzz”.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear search" })).toBeInTheDocument();
+  });
+});

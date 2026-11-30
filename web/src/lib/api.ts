@@ -1,5 +1,5 @@
 import type {
-  LinkTokenRequest, Overview, SettingsPayload, SettingsUpdate,
+  Dashboard, LinkTokenRequest, Overview, SettingsPayload, SettingsUpdate, TxnPage,
 } from "./types";
 
 export class ApiError extends Error {
@@ -44,7 +44,19 @@ async function mutate<T>(path: string, method: "POST" | "PUT", body?: unknown): 
   });
 }
 
+function query(params: Record<string, string | number | undefined>): string {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== "") sp.set(k, String(v));
+  }
+  return sp.toString();
+}
+
 export const api = {
+  transactions: (p: { start: string; end: string; account_id?: string; q?: string; offset?: number }) =>
+    request<TxnPage>(`/admin/api/transactions?${query(p)}`),
+  dashboard: (p: { start: string; end: string }) =>
+    request<Dashboard>(`/admin/api/dashboard?${query(p)}`),
   overview: () => request<Overview>("/admin/api/overview"),
   settings: () => request<SettingsPayload>("/admin/api/settings"),
   linkToken: (req: LinkTokenRequest) =>

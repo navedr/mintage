@@ -1,0 +1,21 @@
+import { describe, expect, it } from "vitest";
+import { isPeriodKey, periodRange } from "./period";
+
+const today = new Date(2026, 10, 30); // Nov 30 2026, local
+
+describe("periodRange", () => {
+  it("aligns every period to the first of a month", () => {
+    expect(periodRange("month", today)).toEqual({ start: "2026-11-01", end: "2026-11-30" });
+    expect(periodRange("3m", today)).toEqual({ start: "2026-09-01", end: "2026-11-30" });
+    expect(periodRange("12m", today)).toEqual({ start: "2025-12-01", end: "2026-11-30" });
+    expect(periodRange("ytd", today)).toEqual({ start: "2026-01-01", end: "2026-11-30" });
+  });
+  it("crosses year boundaries", () => {
+    expect(periodRange("3m", new Date(2026, 0, 5))).toEqual({ start: "2025-11-01", end: "2026-01-05" });
+  });
+  it("validates keys", () => {
+    expect(isPeriodKey("12m")).toBe(true);
+    expect(isPeriodKey("week")).toBe(false);
+    expect(isPeriodKey(null)).toBe(false);
+  });
+});
