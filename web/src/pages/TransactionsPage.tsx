@@ -43,14 +43,14 @@ function Row({ t, showAccount }: { t: TxnRow; showAccount: boolean }) {
   const income = t.amount_cents < 0;
   const title = t.merchant_name ?? t.name;
   const sub = t.merchant_name && t.merchant_name !== t.name ? t.name : null;
-  const dot = "max-md:before:mr-1.5 max-md:before:content-['·'] md:before:hidden";
+  const dot = "max-xl:before:mr-1.5 max-xl:before:content-['·'] xl:before:hidden";
   return (
     <li className={cn(
-      "grid grid-cols-[1fr_auto] gap-x-4 gap-y-0.5 py-3.5 md:items-baseline",
+      "grid grid-cols-[1fr_auto] gap-x-4 gap-y-0.5 py-3.5 xl:items-baseline",
       showAccount
-        ? "md:grid-cols-[4.5rem_minmax(0,1fr)_9rem_11rem_8rem]"
-        : "md:grid-cols-[4.5rem_minmax(0,1fr)_9rem_8rem]")}>
-      <div className="min-w-0 md:order-2">
+        ? "xl:grid-cols-[4.5rem_minmax(0,1fr)_9rem_11rem_8rem]"
+        : "xl:grid-cols-[4.5rem_minmax(0,1fr)_9rem_8rem]")}>
+      <div className="min-w-0 xl:order-2">
         <div className="flex items-center gap-2">
           <span className="truncate font-medium">{title}</span>
           {t.pending && (
@@ -61,17 +61,17 @@ function Row({ t, showAccount }: { t: TxnRow; showAccount: boolean }) {
         </div>
         {sub && <div className="truncate text-sm text-muted-ink">{sub}</div>}
       </div>
-      <div className={cn("figures text-right whitespace-nowrap md:order-last",
+      <div className={cn("figures text-right whitespace-nowrap xl:order-last",
                          t.pending ? "text-muted-ink" : income ? "text-treasury" : "text-ink")}>
         {signedMoney(-t.amount_cents, t.currency)}
       </div>
-      <div className="col-span-2 flex flex-wrap text-sm text-muted-ink md:contents">
-        <span className="figures md:order-1">{shortDate(t.date)}</span>
-        <span className={cn("md:order-3", t.category_primary && `${dot} before:ml-1.5`)}>
+      <div className="col-span-2 flex flex-wrap text-sm text-muted-ink xl:contents">
+        <span className="figures xl:order-1">{shortDate(t.date)}</span>
+        <span className={cn("xl:order-3", t.category_primary && `${dot} before:ml-1.5`)}>
           {t.category_primary ? humanize(t.category_primary) : ""}
         </span>
         {showAccount && (
-          <span className={cn("truncate md:order-4", dot, "before:ml-1.5")}>
+          <span className={cn("truncate xl:order-4", dot, "before:ml-1.5")}>
             {t.account_name}{t.account_mask ? ` ••${t.account_mask}` : ""}
           </span>
         )}
@@ -187,7 +187,7 @@ export function TransactionsPage() {
         Money in and out as your bank shows it, newest first. Pending transactions are included.
       </PageHeader>
 
-      <div className="mb-6 grid gap-3 md:grid-cols-[minmax(0,16rem)_minmax(0,1fr)] md:items-start">
+      <div className="mb-6 grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,16rem)_minmax(0,1fr)] md:items-start">
         <AccountPicker accounts={accounts} value={account}
                        onChange={(id) => patch({ account: id })} />
         <div className="relative">

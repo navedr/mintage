@@ -44,7 +44,7 @@ export function PortfolioPanel({ portfolio }: { portfolio: Portfolio }) {
       </dl>
       <CurrencyNote others={p.other_currencies} className="mt-3" />
 
-      <div className="mt-7 grid gap-x-10 gap-y-8 lg:grid-cols-2">
+      <div className="mt-7 grid grid-cols-1 gap-x-10 gap-y-8 lg:grid-cols-2">
         <div>
           <h3 className="mb-2 text-sm text-muted-ink">Top holdings</h3>
           <RankedBars items={items} currency={p.currency} color="var(--chart-2)" label="Top holdings" />

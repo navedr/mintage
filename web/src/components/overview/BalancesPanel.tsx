@@ -53,7 +53,7 @@ export function BalancesPanel({ balances }: { balances: Balances }) {
       </dl>
       <CurrencyNote others={b.other_currencies} className="mt-3" />
 
-      <div className="mt-7 grid gap-x-10 gap-y-7 lg:grid-cols-2">
+      <div className="mt-7 grid grid-cols-1 gap-x-10 gap-y-7 lg:grid-cols-2">
         {b.groups.map((g) => (
           <section key={g.type} aria-label={GROUP_LABEL[g.type] ?? g.type}>
             <div className="mb-1 flex items-baseline justify-between gap-4">

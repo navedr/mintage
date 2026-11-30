@@ -59,7 +59,7 @@ export function BanksPage() {
           <ul className="divide-y border-y">
             {data.items.map((item) => (
               <li key={item.id}
-                  className="grid gap-x-5 gap-y-3 py-5 lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:items-center">
+                  className="grid grid-cols-1 gap-x-5 gap-y-3 py-5 lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:items-center">
                 <div className="flex items-start gap-4 lg:contents">
                   <BankCoin as="span" decorative item={item} className="coin-sm" />
                   <div className="min-w-0">

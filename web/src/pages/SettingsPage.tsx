@@ -153,7 +153,7 @@ export function SettingsPage() {
             </p>
           </div>
         </div>
-        <div className="grid gap-6 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
           <div className="space-y-2">
             <Label htmlFor="never">Never count transactions containing</Label>
             <Textarea id="never" rows={5} value={never} onChange={(e) => setNever(e.target.value)}

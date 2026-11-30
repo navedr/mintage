@@ -17,7 +17,7 @@ export function SpendingPanel({ block }: { block?: CurrencyBlock }) {
 
   return (
     <Panel id="spending" title="Spending breakdown">
-      <div className="grid gap-x-10 gap-y-8 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-10 gap-y-8 lg:grid-cols-2">
         <div>
           <h3 className="mb-2 text-sm text-muted-ink">By category</h3>
           <RankedBars items={items} currency={block.currency} color="var(--chart-3)"

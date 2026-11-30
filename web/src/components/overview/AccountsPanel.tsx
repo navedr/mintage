@@ -31,7 +31,7 @@ export function AccountsPanel({ block, period }: { block?: CurrencyBlock; period
       </div>
       <ul className="divide-y border-y">
         {accounts.map((a) => (
-          <li key={a.account_id} className={`grid gap-x-4 gap-y-1 py-3 md:items-baseline ${cols}`}>
+          <li key={a.account_id} className={`grid grid-cols-1 gap-x-4 gap-y-1 py-3 md:items-baseline ${cols}`}>
             <div className="min-w-0">
               <Link to={txnHref(a.account_id, period)} className={linkCls}>
                 {a.name}{a.mask ? ` ••${a.mask}` : ""}
