@@ -1,0 +1,94 @@
+from datetime import UTC, date, datetime
+
+import pytest
+from fastmcp import FastMCP
+from starlette.testclient import TestClient
+
+from mintage.admin.deps import AdminDeps, make_templates
+from mintage.admin.insights_api import register_insights_api
+from mintage.admin.sessions import SESSION_COOKIE, SessionStore
+from mintage.store import repo
+from tests.factories import plaid_account, plaid_txn, seed_item
+from tests.fakes import FakeGateway, FakeGitHub, InlineExecutor, RecordingSync
+
+NOW = "2026-11-29T01:00:00+00:00"
+
+
+@pytest.fixture
+def ctx(settings, engine, cipher):
+    clock = lambda: datetime(2026, 11, 29, 12, 0, tzinfo=UTC)  # noqa: E731
+    deps = AdminDeps(settings=settings, engine=engine, sessions=SessionStore(engine, clock),
+                     github=FakeGitHub(), gateway=FakeGateway(), sync=RecordingSync(),
+                     cipher=cipher, executor=InlineExecutor(), templates=make_templates(),
+                     clock=clock)
+    mcp = FastMCP("t")
+    register_insights_api(mcp, deps)
+    client = TestClient(mcp.http_app(path="/mcp"), base_url="https://testserver")
+    raw, _ = deps.sessions.create()
+    client.cookies.set(SESSION_COOKIE, raw)
+    item_id = seed_item(engine, cipher, institution_name="Chase")
+    txns = [plaid_txn(transaction_id=f"t{n:03d}", date=date(2026, 11, 1 + n % 28),
+                      amount=float(n + 1), merchant_name="Cafe" if n % 2 else "Whole Foods")
+            for n in range(60)]
+    txns.append(plaid_txn(transaction_id="pend", date=date(2026, 11, 28), amount=5.0,
+                          pending=True))
+    with engine.begin() as c:
+        repo.apply_sync(c, item_id=item_id,
+                        accounts=[plaid_account(), plaid_account(account_id="acc-2", name="Card",
+                                                                 type="credit")],
+                        added=txns, modified=[], removed=[], cursor="c", now=NOW)
+    return client, deps
+
+
+def test_requires_session(ctx):
+    client, _ = ctx
+    client.cookies.clear()
+    assert client.get("/admin/api/dashboard?start=2026-11-01&end=2026-11-30").status_code == 401
+    assert client.get("/admin/api/transactions?start=2026-11-01&end=2026-11-30").status_code == 401
+
+
+@pytest.mark.parametrize("query", [
+    "", "start=2026-11-01", "start=2026-11-30&end=2026-11-01", "start=nope&end=2026-11-30",
+    "start=2015-01-01&end=2026-11-30",
+])
+def test_bad_periods_are_rejected(ctx, query):
+    client, deps = ctx
+    for path in ("dashboard", "transactions"):
+        r = client.get(f"/admin/api/{path}?{query}")
+        assert r.status_code == 400 and " " in r.json()["error"]
+    assert deps.gateway.calls == []
+
+
+def test_dashboard(ctx):
+    client, deps = ctx
+    r = client.get("/admin/api/dashboard?start=2026-11-01&end=2026-11-30")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["currencies"][0]["cash_flow"]["out_cents"] == sum(range(1, 61)) * 100
+    assert deps.gateway.calls == []
+
+
+def test_transactions_paging_and_pending(ctx):
+    client, _ = ctx
+    first = client.get("/admin/api/transactions?start=2026-11-01&end=2026-11-30").json()
+    assert first["total"] == 61 and len(first["rows"]) == 50
+    assert first["rows"][0]["pending"] is True  # newest first; the pending row is on 11-28
+    row = first["rows"][0]
+    assert set(row) >= {"id", "date", "amount_cents", "currency", "name", "merchant_name",
+                        "category_primary", "category_detailed", "pending", "account_id",
+                        "account_name", "account_mask", "institution"}
+    second = client.get(
+        "/admin/api/transactions?start=2026-11-01&end=2026-11-30&offset=50").json()
+    assert len(second["rows"]) == 11
+
+
+def test_transactions_filters(ctx, engine):
+    client, _ = ctx
+    q = "/admin/api/transactions?start=2026-11-01&end=2026-11-30"
+    assert client.get(q + "&q=cafe").json()["total"] == 30
+    assert client.get(q + "&account_id=acc-2").json() == {"total": 0, "rows": []}
+    assert client.get(q + "&account_id=does-not-exist").json() == {"total": 0, "rows": []}
+    with engine.begin() as c:
+        repo.set_account_hidden(c, "acc-1", True)
+    assert client.get(q + "&account_id=acc-1").json()["total"] == 0
+    assert client.get(q + "&offset=-1").status_code == 400

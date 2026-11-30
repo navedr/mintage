@@ -20,6 +20,7 @@ from mintage.admin.api import register_admin_api
 from mintage.admin.auth_routes import register_auth_routes
 from mintage.admin.deps import AdminDeps, make_templates
 from mintage.admin.github import HttpGitHubOAuth
+from mintage.admin.insights_api import register_insights_api
 from mintage.admin.sessions import SessionStore
 from mintage.admin.settings_api import register_settings_api
 from mintage.admin.spa import DEFAULT_DIST, register_spa
@@ -131,6 +132,7 @@ def create_app(settings: Settings, *, gateway=None, github=None, executor=None,
     register_auth_routes(mcp, deps)
     register_admin_api(mcp, deps)
     register_settings_api(mcp, deps)
+    register_insights_api(mcp, deps)
     register_webhook_route(mcp, verifier=WebhookVerifier(gateway), engine=engine, sync=sync,
                            executor=executor)
 

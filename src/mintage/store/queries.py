@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import Connection, RowMapping, and_, func, literal, not_, or_, select
+from sqlalchemy import Connection, RowMapping, and_, case, func, literal, not_, or_, select
 
 from mintage.spending import SpendingRules
 from mintage.store.schema import (
@@ -108,12 +108,32 @@ def search_transactions(conn: Connection, f: TxnFilter) -> tuple[list[RowMapping
     stmt = (
         select(t.c.plaid_transaction_id, t.c.date, t.c.amount_cents, t.c.currency, t.c.name,
                t.c.merchant_name, t.c.category_primary, t.c.category_detailed, t.c.pending,
-               a.c.name.label("account_name"), a.c.mask.label("account_mask"))
+               t.c.account_id, a.c.name.label("account_name"), a.c.mask.label("account_mask"),
+               i.c.institution_name.label("institution"))
         .select_from(_JOINED).where(*conds)
         .order_by(t.c.date.desc(), t.c.plaid_transaction_id)
         .limit(f.limit).offset(f.offset)
     )
     return list(conn.execute(stmt).mappings().all()), int(total)
+
+
+def account_flows(conn: Connection, start: date, end: date) -> list[dict]:
+    """Raw money out / in per visible account (no spending rules), non-pending only."""
+    out_ = func.sum(case((t.c.amount_cents > 0, t.c.amount_cents), else_=0))
+    in_ = func.sum(case((t.c.amount_cents < 0, -t.c.amount_cents), else_=0))
+    rows = conn.execute(
+        select(t.c.currency, a.c.plaid_account_id, a.c.name, a.c.mask,
+               i.c.institution_name, out_.label("out_cents"), in_.label("in_cents"),
+               func.count().label("n"))
+        .select_from(_JOINED).where(*_base(start, end, (), include_pending=False))
+        .group_by(t.c.currency, a.c.plaid_account_id, a.c.name, a.c.mask, i.c.institution_name)
+    ).all()
+    result = [{"currency": r.currency, "account_id": r.plaid_account_id, "name": r.name,
+               "mask": r.mask, "institution": r.institution_name,
+               "out_cents": int(r.out_cents), "in_cents": int(r.in_cents), "count": int(r.n)}
+              for r in rows]
+    result.sort(key=lambda x: (-(x["out_cents"] + x["in_cents"]), x["name"]))
+    return result
 
 
 def _rules_condition(conn: Connection, rules: SpendingRules, direction: str):
