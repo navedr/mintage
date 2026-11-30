@@ -1,8 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { describe, expect, it } from "vitest";
 import { Layout } from "./Layout";
-import { SettingsLayout } from "./SettingsLayout";
 
 function renderAt(url: string) {
   render(
@@ -10,7 +10,8 @@ function renderAt(url: string) {
       <Routes>
         <Route element={<Layout />}>
           <Route path="dashboard" element={<p>overview body</p>} />
-          <Route path="settings" element={<SettingsLayout />}>
+          <Route path="spending" element={<p>spending body</p>} />
+          <Route path="settings">
             <Route path="rules" element={<p>rules body</p>} />
           </Route>
         </Route>
@@ -19,31 +20,89 @@ function renderAt(url: string) {
   );
 }
 
-describe("Layout", () => {
-  it("shows Overview, Transactions and the settings pages under a heading", () => {
+const MAIN = [
+  ["Overview", "/dashboard"], ["Spending", "/spending"], ["Recurring", "/recurring"],
+  ["Investments", "/investments"], ["Transactions", "/transactions"],
+];
+const SETTINGS = [
+  ["Banks", "/settings/banks"], ["Accounts", "/settings/accounts"],
+  ["Sync history", "/settings/history"], ["Spending rules", "/settings/rules"],
+];
+
+function linkPairs(container: HTMLElement) {
+  return within(container).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")]);
+}
+
+describe("Layout sidebar", () => {
+  it("lists the pages in order, then the settings pages under a plain heading", () => {
     renderAt("/dashboard");
     const side = screen.getByRole("navigation", { name: "Sidebar" });
-    expect(within(side).getByRole("link", { name: "Overview" })).toHaveAttribute("href", "/dashboard");
-    expect(within(side).getByRole("link", { name: "Transactions" })).toHaveAttribute("href", "/transactions");
+    expect(linkPairs(side)).toEqual([...MAIN, ...SETTINGS]);
     expect(within(side).getByText("Settings", { selector: "p" })).toBeInTheDocument();
     expect(within(side).getByRole("list", { name: "Settings" })).toBeInTheDocument();
     expect(within(side).queryByRole("heading")).not.toBeInTheDocument();
-    for (const [name, href] of [
-      ["Banks", "/settings/banks"], ["Accounts", "/settings/accounts"],
-      ["Sync history", "/settings/history"], ["Spending rules", "/settings/rules"],
-    ]) {
-      expect(within(side).getByRole("link", { name })).toHaveAttribute("href", href);
-    }
-    expect(screen.queryByText(/coming later/i)).not.toBeInTheDocument();
   });
 
-  it("phone tabs mark Settings active on any settings page and show the sub-menu", () => {
+  it("has no phone tab strip or settings sub-menu any more", () => {
     renderAt("/settings/rules");
-    const main = screen.getByRole("navigation", { name: "Main" });
-    expect(within(main).getAllByRole("link")).toHaveLength(3);
-    expect(within(main).getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
-    const sub = screen.getByRole("navigation", { name: "Settings" });
-    expect(within(sub).getByRole("link", { name: "Spending rules" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("navigation", { name: "Main" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Settings" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Appearance" })).not.toBeInTheDocument();
     expect(screen.getByText("rules body")).toBeInTheDocument();
+  });
+});
+
+describe("Layout phone drawer", () => {
+  it("opens from the Menu button with every page, the appearance switch and Log out", async () => {
+    renderAt("/dashboard");
+    const menu = screen.getByRole("button", { name: "Menu" });
+    expect(menu).toHaveAttribute("aria-expanded", "false");
+    expect(menu).toHaveAttribute("aria-controls");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await userEvent.click(menu);
+    const drawer = screen.getByRole("dialog", { name: "Menu" });
+    expect(menu).toHaveAttribute("aria-expanded", "true");
+    expect(menu.getAttribute("aria-controls")).toBe(drawer.id);
+    expect(linkPairs(drawer)).toEqual([...MAIN, ...SETTINGS]);
+    expect(within(drawer).getByRole("list", { name: "Settings" })).toBeInTheDocument();
+    expect(within(drawer).getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+    expect(within(drawer).getByRole("radiogroup", { name: "Appearance" })).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: "Log out" })).toBeInTheDocument();
+  });
+
+  it("closes on Escape and returns focus to the Menu button", async () => {
+    renderAt("/dashboard");
+    const menu = screen.getByRole("button", { name: "Menu" });
+    await userEvent.click(menu);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(menu).toHaveFocus();
+    expect(menu).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("closes with its close button", async () => {
+    renderAt("/dashboard");
+    const menu = screen.getByRole("button", { name: "Menu" });
+    await userEvent.click(menu);
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close menu" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(menu).toHaveFocus();
+  });
+
+  it("closes when a link is followed and shows the new page", async () => {
+    renderAt("/dashboard");
+    await userEvent.click(screen.getByRole("button", { name: "Menu" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("link", { name: "Spending" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("spending body")).toBeInTheDocument();
+  });
+
+  it("closes when the link for the current page is clicked", async () => {
+    renderAt("/dashboard");
+    await userEvent.click(screen.getByRole("button", { name: "Menu" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("link", { name: "Overview" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

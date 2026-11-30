@@ -1,3 +1,4 @@
+import { MerchantLink } from "@/components/MerchantLink";
 import { humanize, money, plural } from "@/lib/format";
 import type { CurrencyBlock } from "@/lib/types";
 import { Empty, Panel, RankedBars, type BarItem } from "./shared";
@@ -32,7 +33,7 @@ export function SpendingPanel({ block }: { block?: CurrencyBlock }) {
               {block.merchants.map((m) => (
                 <li key={m.key} className="flex items-baseline justify-between gap-4 py-2.5">
                   <div className="min-w-0">
-                    <div className="truncate">{m.key}</div>
+                    <MerchantLink name={m.key} className="block truncate" />
                     <div className="text-sm text-muted-ink">{plural(m.count, "transaction")}</div>
                   </div>
                   <span className="figures shrink-0 whitespace-nowrap">

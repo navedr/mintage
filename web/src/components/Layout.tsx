@@ -1,11 +1,21 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useId, useState } from "react";
 import {
-  ChartArea, Landmark, ListChecks, LogOut, Receipt, Settings, SlidersHorizontal, Wallet,
+  ChartArea, Landmark, ListChecks, LogOut, Menu, PieChart, Receipt, Repeat, SlidersHorizontal,
+  TrendingUp, Wallet, X,
 } from "lucide-react";
-import { Link, NavLink, Outlet, useLocation } from "react-router";
+import { Dialog as DialogPrimitive } from "radix-ui";
+import { NavLink, Outlet, useLocation } from "react-router";
 import { ThemeSwitch } from "@/components/ThemeSwitch";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+
+export const MAIN_LINKS = [
+  { to: "/dashboard", label: "Overview", icon: ChartArea },
+  { to: "/spending", label: "Spending", icon: PieChart },
+  { to: "/recurring", label: "Recurring", icon: Repeat },
+  { to: "/investments", label: "Investments", icon: TrendingUp },
+  { to: "/transactions", label: "Transactions", icon: Receipt },
+];
 
 export const SETTINGS_LINKS = [
   { to: "/settings/banks", label: "Banks", icon: Landmark },
@@ -16,87 +26,121 @@ export const SETTINGS_LINKS = [
 
 const active = "bg-treasury/10 font-semibold text-treasury";
 const idle = "text-muted-ink hover:bg-accent hover:text-ink";
+const sideLink = "flex items-center gap-2.5 rounded-md px-3 py-2 text-[0.95rem] transition-colors";
+const logoutClass = cn(sideLink, "w-full text-muted-ink hover:bg-accent hover:text-ink");
+
+async function logout() {
+  await api.logout().catch(() => undefined);
+  window.location.assign("/admin/login?signed_out=1");
+}
+
+/** Every page in menu order, the settings pages under a plain "Settings" label. */
+function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+  const settingsId = useId();
+  const link = ({ isActive }: { isActive: boolean }) => cn(sideLink, isActive ? active : idle);
+  return (
+    <>
+      {MAIN_LINKS.map(({ to, label, icon: Icon }) => (
+        <NavLink key={to} to={to} className={link} onClick={onNavigate}>
+          <Icon className="size-4" aria-hidden />
+          {label}
+        </NavLink>
+      ))}
+      <p id={settingsId} className="mt-6 mb-1 px-3 text-sm text-muted-ink">Settings</p>
+      <ul aria-labelledby={settingsId} className="flex flex-col gap-0.5">
+        {SETTINGS_LINKS.map(({ to, label, icon: Icon }) => (
+          <li key={to}>
+            <NavLink to={to} className={({ isActive }) => cn(link({ isActive }), "pl-5")}
+                     onClick={onNavigate}>
+              <Icon className="size-4" aria-hidden />
+              {label}
+            </NavLink>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function Wordmark({ className }: { className?: string }) {
+  return (
+    <span className={cn("font-display text-[1.6rem] leading-none tracking-tight", className)}>
+      Mintage
+    </span>
+  );
+}
 
 /*
- * Phone: a two-row top bar. Row one is the wordmark and Log out; row two is a three-up tab strip
- * (Overview, Transactions, Settings); the settings pages add their own sub-menu (SettingsLayout).
- * Desktop (md+): a left sidebar with Overview and Transactions, then the four settings pages under a
- * plain "Settings" heading, and Log out pinned to the bottom.
+ * Phone (< md): a slim top bar with the wordmark and a Menu button that opens a left drawer
+ * holding every page, the appearance switch and Log out. The drawer is tied to the location it
+ * was opened on, so any navigation (a link, Back) closes it; Radix traps focus, closes on
+ * Escape or a scrim tap, and returns focus to the Menu button.
+ * Desktop (md+): a left sidebar with the same links, the switch and Log out pinned to the bottom.
  */
-const phoneTab = cn(
-  "flex min-w-0 flex-col items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[0.72rem] leading-none",
-  "transition-colors",
-);
-const sideLink = "flex items-center gap-2.5 rounded-md px-3 py-2 text-[0.95rem] transition-colors";
-
-export function Layout() {
-  const { pathname } = useLocation();
-  const inSettings = pathname === "/settings" || pathname.startsWith("/settings/");
-
-  async function logout() {
-    await api.logout().catch(() => undefined);
-    window.location.assign("/admin/login?signed_out=1");
-  }
+function PhoneBar() {
+  const location = useLocation();
+  const [openedAt, setOpenedAt] = useState<string | null>(null);
+  const open = openedAt === location.key;
+  const close = () => setOpenedAt(null);
+  const drawerId = useId();
 
   return (
+    <header className="sticky top-0 z-20 flex items-center justify-between border-b bg-paper/95 px-4 py-2.5
+                       backdrop-blur md:hidden">
+      <Wordmark />
+      <DialogPrimitive.Root open={open} onOpenChange={(next) => setOpenedAt(next ? location.key : null)}>
+        {/* Radix only sets aria-controls while open; the drawer's id is stable, so set it always. */}
+        <DialogPrimitive.Trigger
+          aria-controls={drawerId}
+          className="-mr-1.5 flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm text-muted-ink
+                     transition-colors hover:bg-accent hover:text-ink aria-expanded:bg-accent aria-expanded:text-ink">
+          <Menu className="size-[1.15rem]" aria-hidden />
+          Menu
+        </DialogPrimitive.Trigger>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="drawer-scrim fixed inset-0 z-50 bg-ink/35 dark:bg-paper/75" />
+          <DialogPrimitive.Content
+            id={drawerId}
+            aria-describedby={undefined}
+            className="drawer-panel fixed inset-y-0 left-0 z-50 flex w-[min(18.5rem,calc(100vw-3.5rem))] flex-col
+                       overflow-y-auto border-r border-hairline-strong bg-paper px-3 pt-3 pb-4 outline-none">
+            <DialogPrimitive.Title className="sr-only">Menu</DialogPrimitive.Title>
+            <div className="mb-5 flex items-center justify-between pl-1">
+              <Wordmark />
+              <DialogPrimitive.Close aria-label="Close menu"
+                className="grid size-9 place-items-center rounded-md text-muted-ink transition-colors
+                           hover:bg-accent hover:text-ink">
+                <X className="size-[1.15rem]" aria-hidden />
+              </DialogPrimitive.Close>
+            </div>
+            <nav aria-label="Menu" className="flex flex-col gap-0.5">
+              <NavLinks onNavigate={close} />
+            </nav>
+            <div className="mt-auto flex flex-col gap-2 border-t pt-4">
+              <ThemeSwitch className="w-full" />
+              <button type="button" onClick={logout} className={logoutClass}>
+                <LogOut className="size-4" aria-hidden />
+                Log out
+              </button>
+            </div>
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
+    </header>
+  );
+}
+
+export function Layout() {
+  return (
     <div className="min-h-dvh md:grid md:grid-cols-[15rem_1fr]">
-      <aside
-        className="sticky top-0 z-20 grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1.5 border-b
-                   bg-paper/95 px-3 pt-2.5 pb-1.5 backdrop-blur
-                   md:flex md:h-dvh md:flex-col md:items-stretch md:gap-8 md:border-r md:border-b-0 md:px-4 md:py-7">
-        <div className="px-1 md:px-3">
-          <span className="font-display text-[1.6rem] leading-none tracking-tight md:text-[1.9rem]">
-            Mintage
-          </span>
-        </div>
-
-        {/* Phone: three tabs */}
-        <nav aria-label="Main" className="col-span-2 row-start-2 grid grid-cols-3 gap-0.5 md:hidden">
-          <NavLink to="/dashboard" className={({ isActive }) => cn(phoneTab, isActive ? active : idle)}>
-            <ChartArea className="size-[1.15rem]" aria-hidden />
-            <span className="truncate">Overview</span>
-          </NavLink>
-          <NavLink to="/transactions" className={({ isActive }) => cn(phoneTab, isActive ? active : idle)}>
-            <Receipt className="size-[1.15rem]" aria-hidden />
-            <span className="truncate">Transactions</span>
-          </NavLink>
-          <Link to="/settings/banks" aria-current={inSettings ? "page" : undefined}
-                className={cn(phoneTab, inSettings ? active : idle)}>
-            <Settings className="size-[1.15rem]" aria-hidden />
-            <span className="truncate">Settings</span>
-          </Link>
+      <PhoneBar />
+      <aside className="sticky top-0 flex h-dvh flex-col gap-8 border-r px-4 py-7 max-md:hidden">
+        <Wordmark className="px-3 md:text-[1.9rem]" />
+        <nav aria-label="Sidebar" className="flex flex-1 flex-col gap-0.5">
+          <NavLinks />
         </nav>
-
-        {/* Desktop: sidebar */}
-        <nav aria-label="Sidebar" className="flex-1 flex-col gap-0.5 max-md:hidden md:flex">
-          <NavLink to="/dashboard" className={({ isActive }) => cn(sideLink, isActive ? active : idle)}>
-            <ChartArea className="size-4" aria-hidden />
-            Overview
-          </NavLink>
-          <NavLink to="/transactions" className={({ isActive }) => cn(sideLink, isActive ? active : idle)}>
-            <Receipt className="size-4" aria-hidden />
-            Transactions
-          </NavLink>
-          <p id="nav-settings" className="mt-6 mb-1 px-3 text-sm text-muted-ink">Settings</p>
-          <ul aria-labelledby="nav-settings" className="flex flex-col gap-0.5">
-            {SETTINGS_LINKS.map(({ to, label, icon: Icon }) => (
-              <li key={to}>
-                <NavLink to={to} className={({ isActive }) => cn(sideLink, "pl-5", isActive ? active : idle)}>
-                  <Icon className="size-4" aria-hidden />
-                  {label}
-                </NavLink>
-              </li>
-            ))}
-          </ul>
-        </nav>
-
-        {/* Desktop only; on phones the switch sits at the foot of the Settings pages. */}
-        <ThemeSwitch className="max-md:hidden md:mx-1" />
-
-        <button type="button" onClick={logout}
-                className="col-start-2 row-start-1 flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm
-                           text-muted-ink transition-colors hover:bg-accent hover:text-ink
-                           md:px-3 md:py-2 md:text-[0.95rem]">
+        <ThemeSwitch className="mx-1" />
+        <button type="button" onClick={logout} className={logoutClass}>
           <LogOut className="size-4" aria-hidden />
           Log out
         </button>

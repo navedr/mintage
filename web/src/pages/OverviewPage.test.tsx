@@ -93,7 +93,8 @@ describe("OverviewPage", () => {
     const spending = screen.getByRole("region", { name: "Spending breakdown" });
     expect(within(spending).getByText("Food and drink")).toBeInTheDocument();
     expect(within(spending).getByText("Everything else")).toBeInTheDocument();
-    expect(screen.getByText("Trader Joe's")).toBeInTheDocument();
+    expect(within(spending).getByRole("link", { name: "Trader Joe's" }))
+      .toHaveAttribute("href", "/merchants/Trader%20Joe's");
     expect(screen.getByText("3 transactions")).toBeInTheDocument();
 
     const byAccount = screen.getByRole("region", { name: "Transactions by account" });

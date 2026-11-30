@@ -159,3 +159,152 @@ export interface Dashboard {
   balances: Balances;
   portfolio: Portfolio;
 }
+
+/* ---- Insights (admin/insights_api.py + mintage/insights/*.py) ---- */
+
+/** Accounts a recurring item or merchant was charged to, most recently used first. */
+export interface AccountRef {
+  account_id: string;
+  name: string;
+  mask: string | null;
+}
+
+export type NetWorthRange = "3m" | "1y" | "2y";
+export interface NetWorthPoint {
+  date: string; // YYYY-MM-DD
+  cash_minus_debts_cents: number;
+  net_worth_cents: number | null; // null before the first balance snapshot
+  estimated: boolean;
+}
+export interface NetWorth {
+  currency: string;
+  other_currencies: string[];
+  first_snapshot: string | null;
+  points: NetWorthPoint[];
+}
+
+export type Cadence = "weekly" | "biweekly" | "monthly" | "quarterly" | "yearly";
+export interface RecurringItem {
+  merchant: string;
+  direction: "out" | "in";
+  currency: string;
+  category: string | null; // primary category code
+  cadence: Cadence;
+  typical_cents: number; // positive
+  monthly_cents: number; // positive
+  last_date: string;
+  last_cents: number;
+  previous_cents: number;
+  next_date: string;
+  status: "active" | "stopped";
+  price_change_cents: number | null;
+  accounts: AccountRef[];
+  count: number;
+  last_transaction_id: string;
+}
+export interface Recurring {
+  currency: string;
+  other_currencies: string[];
+  monthly_out_cents: number;
+  out: RecurringItem[];
+  income: RecurringItem[];
+  stopped: RecurringItem[];
+}
+
+export type AlertKind = "large" | "new_merchant" | "duplicate" | "price_increase";
+export interface Alert {
+  key: string; // "<kind>:<transaction id>"
+  kind: AlertKind;
+  date: string;
+  merchant: string;
+  amount_cents: number; // positive = money out
+  currency: string;
+  account_id: string;
+  account_name: string;
+  account_mask: string | null;
+  reason: string; // a readable sentence
+  dismissed: boolean;
+}
+export interface Alerts {
+  items: Alert[];
+  dismissed_count: number;
+}
+
+export interface SpendingCategory {
+  key: string; // primary category code
+  total_cents: number;
+  share: number; // 0..1 of the period total
+  usual_monthly_cents: number | null;
+  vs_usual: number | null; // e.g. 0.25 = 25% above the usual monthly average
+}
+export interface SpendingSeries {
+  key: string; // category code, or "Everything else"
+  cents: number[]; // one per trend month
+}
+export interface YoyPair { current_cents: number; last_year_cents: number }
+export interface Spending {
+  currency: string;
+  other_currencies: string[];
+  total_cents: number;
+  categories: SpendingCategory[];
+  trend: { months: string[]; series: SpendingSeries[] }; // months are YYYY-MM
+  yoy: { month: YoyPair; ytd: YoyPair };
+}
+export interface CategoryDetail {
+  category: string;
+  currency: string;
+  other_currencies: string[];
+  months: { month: string; cents: number }[];
+  subcategories: TotalRow[];
+  merchants: TotalRow[];
+}
+
+export interface MerchantMonth { month: string; out_cents: number; in_cents: number }
+export interface Merchant {
+  merchant: string;
+  currency: string;
+  other_currencies: string[];
+  total_cents: number; // net money out
+  total_12m_cents: number;
+  count: number;
+  average_cents: number;
+  median_gap_days: number | null;
+  first_date: string;
+  last_date: string;
+  months: MerchantMonth[];
+  accounts: AccountRef[];
+  category: string | null;
+}
+
+export interface InvestmentHolding {
+  security_id: string;
+  name: string;
+  ticker: string | null;
+  type: string;
+  value_cents: number;
+  cost_basis_cents: number | null;
+  gain_cents: number | null;
+  gain_pct: number | null;
+  share: number;
+  accounts: (AccountRef & { value_cents: number })[];
+}
+export interface InvestmentFigures {
+  dividends_cents: number;
+  interest_cents: number;
+  fees_cents: number;
+  deposits_cents: number;
+  withdrawals_cents: number;
+}
+export interface Investments {
+  currency: string;
+  other_currencies: string[];
+  as_of: string | null;
+  value_cents: number;
+  cost_basis_cents: number | null;
+  gain_cents: number | null;
+  holdings: InvestmentHolding[];
+  by_account: (AccountRef & { institution: string; value_cents: number })[];
+  by_type: { type: string; value_cents: number }[];
+  months: ({ month: string } & InvestmentFigures)[];
+  totals: InvestmentFigures;
+}

@@ -56,6 +56,9 @@ describe("TransactionsPage", () => {
     expect(screen.getByText("+$1,000.00")).toBeInTheDocument();
     expect(screen.getAllByText("−$42.10")).toHaveLength(2);
     expect(screen.getAllByText("Trader Joe's")).toHaveLength(1);
+    // The title links to the merchant page by the merchant key (merchant name, else description).
+    expect(screen.getByRole("link", { name: "Starbucks" })).toHaveAttribute("href", "/merchants/Starbucks");
+    expect(screen.getByRole("link", { name: "Payroll" })).toHaveAttribute("href", "/merchants/Payroll");
     expect(screen.getByText("3 transactions")).toBeInTheDocument();
   });
 

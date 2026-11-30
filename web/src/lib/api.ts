@@ -1,5 +1,6 @@
 import type {
-  Dashboard, LinkTokenRequest, Overview, SettingsPayload, SettingsUpdate, TxnPage,
+  Alerts, CategoryDetail, Dashboard, Investments, LinkTokenRequest, Merchant, NetWorth,
+  NetWorthRange, Overview, Recurring, SettingsPayload, SettingsUpdate, Spending, TxnPage,
 } from "./types";
 
 export class ApiError extends Error {
@@ -54,11 +55,26 @@ function query(params: Record<string, string | number | undefined>): string {
   return sp.toString();
 }
 
+type Period = { start: string; end: string };
+
 export const api = {
-  transactions: (p: { start: string; end: string; account_id?: string; q?: string; offset?: number }) =>
-    request<TxnPage>(`/admin/api/transactions?${query(p)}`),
+  /** `merchant` is an exact merchant key (merchant name, else description); `category` a primary code. */
+  transactions: (p: Period & {
+    account_id?: string; q?: string; offset?: number; merchant?: string; category?: string;
+  }) => request<TxnPage>(`/admin/api/transactions?${query(p)}`),
   dashboard: (p: { start: string; end: string }) =>
     request<Dashboard>(`/admin/api/dashboard?${query(p)}`),
+  netWorth: (range: NetWorthRange) => request<NetWorth>(`/admin/api/net-worth?${query({ range })}`),
+  recurring: () => request<Recurring>("/admin/api/recurring"),
+  alerts: (includeDismissed = false) =>
+    request<Alerts>(`/admin/api/alerts${includeDismissed ? "?include_dismissed=1" : ""}`),
+  dismissAlert: (key: string) =>
+    mutate<{ ok: true }>(`/admin/api/alerts/${encodeURIComponent(key)}/dismiss`, "POST"),
+  spending: (p: Period) => request<Spending>(`/admin/api/spending?${query(p)}`),
+  spendingCategory: (category: string, p: Period) =>
+    request<CategoryDetail>(`/admin/api/spending/${encodeURIComponent(category)}?${query(p)}`),
+  merchant: (key: string) => request<Merchant>(`/admin/api/merchants/${encodeURIComponent(key)}`),
+  investments: (p: Period) => request<Investments>(`/admin/api/investments?${query(p)}`),
   overview: () => request<Overview>("/admin/api/overview"),
   settings: () => request<SettingsPayload>("/admin/api/settings"),
   linkToken: (req: LinkTokenRequest) =>
@@ -90,6 +106,7 @@ export const ERROR_TEXT: Record<string, string> = {
   unknown_account: "That account no longer exists. Reload the page to see the current list.",
   bad_mode: "Mintage sent Plaid an unexpected request. Reload the page and try again.",
   bad_hidden: "Mintage sent an unexpected request. Reload the page and try again.",
+  unknown_merchant: "There are no transactions from that merchant.",
   missing_public_token: "Plaid didn't return a bank connection. Try linking the bank again.",
 };
 

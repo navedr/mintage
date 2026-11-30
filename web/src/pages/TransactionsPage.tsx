@@ -3,6 +3,7 @@ import { Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { LoadState, PageHeader } from "@/components/Layout";
+import { MerchantLink } from "@/components/MerchantLink";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,7 +53,7 @@ function Row({ t, showAccount }: { t: TxnRow; showAccount: boolean }) {
         : "xl:grid-cols-[4.5rem_minmax(0,1fr)_9rem_8rem]")}>
       <div className="min-w-0 xl:order-2">
         <div className="flex items-center gap-2">
-          <span className="truncate font-medium">{title}</span>
+          <MerchantLink name={title} className="min-w-0 truncate font-medium" />
           {t.pending && (
             <span className="shrink-0 rounded-full border border-copper/50 px-2 py-px text-xs text-copper">
               Pending
