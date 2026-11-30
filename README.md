@@ -26,7 +26,7 @@ Investments is an optional product. You choose whether to include it when you li
 ## Setup
 
 1. **Plaid.** Create an account at <https://dashboard.plaid.com>, apply for the Trial plan, and copy your client ID and the sandbox or production secret.
-2. **GitHub OAuth App.** Go to <https://github.com/settings/developers> and choose New OAuth App. Set Homepage URL to your `BASE_URL`. Set **Authorization callback URL to `BASE_URL/`** (with the trailing slash). That one URL covers both `/auth/callback` (Claude sign-in) and `/admin/callback` (admin sign-in).
+2. **GitHub OAuth App.** Go to <https://github.com/settings/developers> and choose New OAuth App. Set Homepage URL to your `BASE_URL`. Add **two redirect URIs**: `BASE_URL/auth/callback` (Claude sign-in) and `BASE_URL/admin/callback` (admin sign-in). Leave wildcard matching and Device Flow off; "Expire user access tokens" can stay on. (Older single-callback forms: use `BASE_URL/`, which covers both paths.)
 3. **Your numeric GitHub ID.** Run `gh api users/<you> --jq .id`.
 4. **Generate keys.** Use the two commands in `.env.example` to create `TOKEN_ENCRYPTION_KEY` (a Fernet key) and `JWT_SIGNING_KEY`.
 5. **Deploy.** Copy `deploy/docker-compose.example.yml` to `docker-compose.yml`, set the image owner, and copy `.env.example` to `.env` and fill it in. Then create the data directory with the right owner **before the first start**: `mkdir -p data && sudo chown 1000:1000 data && chmod 700 data`. The container runs as user 1000 with a read-only root filesystem, so if `./data` does not exist Docker creates it owned by root and Mintage cannot create its database (`chmod 700` is advisable because the directory holds encrypted tokens). Finally run `docker compose up -d`.
