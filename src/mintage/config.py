@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -48,6 +49,8 @@ class Settings:
     sync_interval_hours: float
     data_dir: Path
     database_url: str
+    backup_time_utc: time | None = time(9, 45)  # daily consistent DB copy; None disables
+    backup_keep: int = 7
 
     @property
     def webhook_url(self) -> str:
@@ -126,6 +129,14 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     if backend not in DB_BACKENDS:
         raise ConfigError("DATABASE_URL must use the sqlite or postgresql scheme")
 
+    raw_backup = env.get("BACKUP_TIME_UTC", "09:45").strip()
+    backup_at = None
+    if raw_backup:
+        try:
+            backup_at = time.fromisoformat(raw_backup)
+        except ValueError:
+            raise ConfigError("BACKUP_TIME_UTC must be HH:MM (24-hour, UTC) or empty") from None
+
     return Settings(
         base_url=base_url,
         plaid_client_id=env["PLAID_CLIENT_ID"].strip(),
@@ -141,4 +152,6 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         sync_interval_hours=interval,
         data_dir=data_dir,
         database_url=database_url,
+        backup_time_utc=backup_at,
+        backup_keep=_int(env, "BACKUP_KEEP", 7, minimum=1),
     )

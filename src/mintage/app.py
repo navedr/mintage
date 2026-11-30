@@ -24,6 +24,7 @@ from mintage.admin.insights_api import register_insights_api
 from mintage.admin.sessions import SessionStore
 from mintage.admin.settings_api import register_settings_api
 from mintage.admin.spa import DEFAULT_DIST, register_spa
+from mintage.backup import backup_loop
 from mintage.clock import utcnow
 from mintage.config import Settings
 from mintage.crypto import TokenCipher
@@ -158,10 +159,15 @@ def create_app(settings: Settings, *, gateway=None, github=None, executor=None,
                 task = asyncio.create_task(
                     _schedule_loop(settings.sync_interval_hours, sync, executor))
             cull_task = asyncio.create_task(cull_loop(oauth_store))
+            backup_task = None
+            if settings.backup_time_utc is not None:
+                backup_task = asyncio.create_task(backup_loop(
+                    engine, settings.data_dir, settings.backup_time_utc, settings.backup_keep,
+                    clock))
             try:
                 yield state
             finally:
-                for t in (task, cull_task):
+                for t in (task, cull_task, backup_task):
                     if t:
                         t.cancel()
                         with contextlib.suppress(asyncio.CancelledError):
