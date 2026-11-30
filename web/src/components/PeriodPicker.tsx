@@ -30,7 +30,7 @@ export function PeriodPicker({ value, onChange }: { value: PeriodKey; onChange: 
                   className={cn(
                     "px-3.5 py-2 text-sm whitespace-nowrap transition-colors outline-none",
                     "focus-visible:relative focus-visible:ring-2 focus-visible:ring-ring",
-                    checked ? "bg-treasury font-medium text-white" : "bg-paper text-muted-ink hover:text-ink")}>
+                    checked ? "bg-treasury font-medium text-primary-foreground" : "bg-paper text-muted-ink hover:text-ink")}>
             {p.label}
           </button>
         );

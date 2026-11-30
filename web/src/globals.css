@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Dark mode is opt-in via a .dark class, never the OS setting: the app defaults to light. */
+/* Dark mode is the .dark class on <html>, set from the device setting or the owner's choice (lib/theme.ts). */
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
@@ -9,6 +9,7 @@
  * never taken from a grey ramp, so every neutral on the page has the same green-black cast.
  */
 :root {
+  color-scheme: light;
   --paper: #f4f7f2;
   --ink: #14251d;
   --treasury: #1e5c45;
@@ -52,8 +53,9 @@
   --radius: 0.5rem;
 }
 
-/* Dark set of the same tokens. Not applied automatically: the app defaults to light. */
+/* Dark set of the same tokens, applied by the .dark class (System follows the device; see lib/theme.ts). */
 .dark {
+  color-scheme: dark;
   --paper: #101a15;
   --ink: #e3ebe5;
   --treasury: #5fb08c;
@@ -176,7 +178,7 @@
 
 .coin-used {
   background-color: var(--treasury);
-  color: white;
+  color: var(--primary-foreground);
   overflow: hidden;
 }
 

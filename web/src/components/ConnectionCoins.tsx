@@ -11,11 +11,11 @@ export function BankCoin({ item, className, index, as: Tag = "li", decorative = 
   /** Hide from assistive tech when the bank name is already printed beside the coin. */
   decorative?: boolean;
 }) {
-  const bg = item.brand_color ?? "var(--treasury)";
   const style: CoinStyle = { "--i": index };
-  if (!item.logo) {
-    style.backgroundColor = bg;
-    style.color = initialsColor(item.brand_color ?? "#1E5C45");
+  if (!item.logo && item.brand_color) {
+    // A brand colour is the same in both themes; without one the CSS uses the theme's treasury.
+    style.backgroundColor = item.brand_color;
+    style.color = initialsColor(item.brand_color);
   }
   return (
     <Tag className={cn("coin coin-used", className)} style={style}

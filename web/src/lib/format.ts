@@ -23,7 +23,8 @@ export function initialsColor(background: string | null): string {
   if (l === null) return "white";
   const onWhite = 1.05 / (l + 0.05);
   const onInk = (l + 0.05) / (luminance(INK)! + 0.05);
-  return onWhite >= onInk ? "white" : "var(--ink)";
+  // Fixed ink, not var(--ink): a brand colour is the same in both themes, so its text is too.
+  return onWhite >= onInk ? "white" : INK;
 }
 
 const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });

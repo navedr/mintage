@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from "react-router";
 import { SETTINGS_LINKS } from "@/components/Layout";
+import { ThemeSwitch } from "@/components/ThemeSwitch";
 import { cn } from "@/lib/utils";
 
 /** Settings pages: on phones a compact, scrollable sub-menu of the four pages sits above the page. */
@@ -24,6 +25,13 @@ export function SettingsLayout() {
         </ul>
       </nav>
       <Outlet />
+      <section aria-labelledby="appearance-heading" className="mt-12 border-t pt-6 md:hidden">
+        <h2 id="appearance-heading" className="mb-1 font-semibold">Appearance</h2>
+        <p className="mb-3 text-sm text-muted-ink">
+          System follows your phone's light or dark setting.
+        </p>
+        <ThemeSwitch />
+      </section>
     </>
   );
 }

@@ -3,6 +3,7 @@ import {
   ChartArea, Landmark, ListChecks, LogOut, Receipt, Settings, SlidersHorizontal, Wallet,
 } from "lucide-react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
+import { ThemeSwitch } from "@/components/ThemeSwitch";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -88,6 +89,9 @@ export function Layout() {
             ))}
           </ul>
         </nav>
+
+        {/* Desktop only; on phones the switch sits at the foot of the Settings pages. */}
+        <ThemeSwitch className="max-md:hidden md:mx-1" />
 
         <button type="button" onClick={logout}
                 className="col-start-2 row-start-1 flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm
