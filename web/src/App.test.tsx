@@ -11,6 +11,7 @@ function renderAt(url: string) {
   vi.spyOn(apiModule.api, "spending").mockReturnValue(new Promise(() => {}));
   vi.spyOn(apiModule.api, "spendingCategory").mockReturnValue(new Promise(() => {}));
   vi.spyOn(apiModule.api, "merchant").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(apiModule.api, "investments").mockReturnValue(new Promise(() => {}));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>

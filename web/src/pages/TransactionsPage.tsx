@@ -1,9 +1,11 @@
 import { Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { AlertList, useAlerts, useDismissAlert } from "@/components/AlertList";
 import { LoadState, PageHeader } from "@/components/Layout";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import { TransactionList } from "@/components/TransactionList";
+import { Empty, Panel, linkCls } from "@/components/overview/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useOverview } from "@/hooks/useAdmin";
@@ -53,6 +55,22 @@ function FilterChip({ kind, label, onRemove }: { kind: string; label: string; on
   );
 }
 
+/** Every current "Worth a look" alert, shown at the top when the URL has `?alerts=1`. */
+function AlertsSection({ hideHref }: { hideHref: string }) {
+  const q = useAlerts();
+  const dismiss = useDismissAlert();
+  const hide = <Link to={hideHref} className={`text-sm ${linkCls}`}>Hide this list</Link>;
+  return (
+    <div className="mb-12">
+      <Panel id="worth-a-look" title="Worth a look" caption={hide}>
+        {!q.data ? <LoadState error={q.error} what="unusual activity" />
+          : q.data.items.length === 0 ? <Empty>Nothing unusual in the last 30 days.</Empty>
+          : <AlertList items={q.data.items} onDismiss={(key) => dismiss.mutate(key)} />}
+      </Panel>
+    </div>
+  );
+}
+
 export function TransactionsPage() {
   const [params, setParams] = useSearchParams();
   const accountParam = params.get("account") ?? "";
@@ -64,6 +82,10 @@ export function TransactionsPage() {
   const categoryParam = params.get("category") ?? "";
   const category = CATEGORY_CODE.test(categoryParam) ? categoryParam : "";
   const { start, end } = periodRange(period); // cheap; recomputed so `end` follows midnight
+  const showAlerts = params.get("alerts") === "1";
+  const withoutAlerts = new URLSearchParams(params);
+  withoutAlerts.delete("alerts");
+  const hideHref = withoutAlerts.size ? `/transactions?${withoutAlerts}` : "/transactions";
 
   const overview = useOverview();
   // An id the owner can't see (stale link, hidden account) counts as "All accounts".
@@ -133,6 +155,8 @@ export function TransactionsPage() {
       <PageHeader title="Transactions">
         Money in and out as your bank shows it, newest first. Pending transactions are included.
       </PageHeader>
+
+      {showAlerts && <AlertsSection hideHref={hideHref} />}
 
       <div className="mb-6 grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,16rem)_minmax(0,1fr)] md:items-start">
         <AccountPicker accounts={accounts} value={account}

@@ -1,13 +1,8 @@
-import { humanize, money, shortDate } from "@/lib/format";
+import { money, securityTypeLabel as typeLabel, shortDate } from "@/lib/format";
 import type { Portfolio } from "@/lib/types";
 import { CurrencyNote, Empty, Figure, Panel, RankedBars, type BarItem } from "./shared";
 
 const TYPE_COLORS = ["var(--chart-2)", "var(--chart-1)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
-
-/** Plaid security types in plain words; "etf" is an acronym, the rest humanize cleanly. */
-function typeLabel(t: string): string {
-  return t.toLowerCase() === "etf" ? "ETF" : humanize(t);
-}
 
 function pct(part: number, whole: number): string {
   if (whole <= 0) return "0%";

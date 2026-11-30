@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "@/lib/api";
-import type { Overview, TxnRow } from "@/lib/types";
+import type { Alert, Overview, TxnRow } from "@/lib/types";
 import { TransactionsPage } from "./TransactionsPage";
 
 const overview: Overview = {
@@ -27,12 +27,26 @@ function txn(i: number, over: Partial<TxnRow> = {}): TxnRow {
   };
 }
 
+function Where() {
+  const loc = useLocation();
+  return <output data-testid="where">{loc.pathname + loc.search}</output>;
+}
+
+function alert(i: number, extra: Partial<Alert> = {}): Alert {
+  return {
+    key: `large:txn-${i}`, kind: "large", date: `2026-11-${String(10 + i).padStart(2, "0")}`,
+    merchant: `Shop ${i}`, amount_cents: 12345 + i, currency: "USD", account_id: "acc-1",
+    account_name: "Checking", account_mask: "0001", reason: `3.4× your usual at Shop ${i}`,
+    dismissed: false, ...extra,
+  };
+}
+
 function renderPage(url = "/transactions") {
   vi.spyOn(apiModule.api, "overview").mockResolvedValue(overview);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[url]}><TransactionsPage /></MemoryRouter>
+      <MemoryRouter initialEntries={[url]}><TransactionsPage /><Where /></MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -152,5 +166,66 @@ describe("TransactionsPage", () => {
     vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 0, rows: [] });
     renderPage("/transactions?merchant=Gone");
     expect(await screen.findByText("No transactions from this merchant in this period.")).toBeInTheDocument();
+  });
+
+  describe("with ?alerts=1", () => {
+    it("lists every current alert above the transactions, with Looks fine", async () => {
+      vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 1, rows: [txn(1)] });
+      const list = vi.spyOn(apiModule.api, "alerts")
+        .mockResolvedValue({ items: Array.from({ length: 7 }, (_, i) => alert(i)), dismissed_count: 0 });
+      renderPage("/transactions?alerts=1&period=12m");
+      const section = await screen.findByRole("region", { name: "Worth a look" });
+      const items = await within(section).findAllByRole("listitem");
+      expect(items).toHaveLength(7);
+      expect(items[6]).toHaveTextContent("3.4× your usual at Shop 6");
+      expect(within(items[0]).getByRole("button", { name: /Looks fine.*Shop 0/ })).toBeInTheDocument();
+      expect(list).toHaveBeenCalledTimes(1);
+      // The section comes before the transaction list.
+      const txnRow = await screen.findByText("RAW 1");
+      expect(section.compareDocumentPosition(txnRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("dismisses an alert from the list", async () => {
+      vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 0, rows: [] });
+      const list = vi.spyOn(apiModule.api, "alerts")
+        .mockResolvedValue({ items: [alert(0), alert(1)], dismissed_count: 0 });
+      const dismiss = vi.spyOn(apiModule.api, "dismissAlert").mockResolvedValue({ ok: true });
+      renderPage("/transactions?alerts=1");
+      const button = await screen.findByRole("button", { name: /Looks fine.*Shop 0/ });
+      list.mockResolvedValue({ items: [alert(1)], dismissed_count: 1 });
+      fireEvent.click(button);
+      await waitFor(() => expect(screen.queryByText("Shop 0")).not.toBeInTheDocument());
+      expect(dismiss).toHaveBeenCalledWith("large:txn-0");
+      expect(screen.getByText("Shop 1")).toBeInTheDocument();
+    });
+
+    it("hides the list with a link that keeps the other filters", async () => {
+      vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 0, rows: [] });
+      vi.spyOn(apiModule.api, "alerts").mockResolvedValue({ items: [alert(0)], dismissed_count: 0 });
+      renderPage("/transactions?alerts=1&period=12m");
+      const hide = await screen.findByRole("link", { name: "Hide this list" });
+      expect(hide).toHaveAttribute("href", "/transactions?period=12m");
+      fireEvent.click(hide);
+      await waitFor(() =>
+        expect(screen.queryByRole("region", { name: "Worth a look" })).not.toBeInTheDocument());
+      expect(screen.getByTestId("where")).toHaveTextContent("/transactions?period=12m");
+    });
+
+    it("says when nothing is unusual", async () => {
+      vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 0, rows: [] });
+      vi.spyOn(apiModule.api, "alerts").mockResolvedValue({ items: [], dismissed_count: 3 });
+      renderPage("/transactions?alerts=1");
+      expect(await screen.findByText("Nothing unusual in the last 30 days.")).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Hide this list" })).toHaveAttribute("href", "/transactions");
+    });
+
+    it("doesn't fetch alerts without the flag", async () => {
+      vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 0, rows: [] });
+      const list = vi.spyOn(apiModule.api, "alerts").mockResolvedValue({ items: [], dismissed_count: 0 });
+      renderPage("/transactions");
+      await screen.findByText("No transactions in this period.");
+      expect(list).not.toHaveBeenCalled();
+      expect(screen.queryByRole("region", { name: "Worth a look" })).not.toBeInTheDocument();
+    });
   });
 });

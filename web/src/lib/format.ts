@@ -184,3 +184,8 @@ export function subcategoryLabel(primary: string, detailed: string): string {
   if (rest.startsWith("OTHER")) return "Other";
   return humanize(rest);
 }
+
+/** Plaid security types in plain words; "etf" is an acronym, the rest humanize cleanly. */
+export function securityTypeLabel(t: string): string {
+  return t.toLowerCase() === "etf" ? "ETF" : humanize(t);
+}
