@@ -28,7 +28,7 @@ from mintage.backup import backup_loop
 from mintage.clock import utcnow
 from mintage.config import Settings
 from mintage.crypto import TokenCipher
-from mintage.mcp_auth import build_auth, cull_loop
+from mintage.mcp_auth import RegistrationLimitMiddleware, build_auth, cull_loop
 from mintage.plaid_gateway import PlaidGateway
 from mintage.store.db import init_db, make_engine
 from mintage.sync import SyncEngine
@@ -147,7 +147,10 @@ def create_app(settings: Settings, *, gateway=None, github=None, executor=None,
 
     register_spa(mcp, web_dist or DEFAULT_DIST)  # last: catch-all for /admin/*
 
-    app = mcp.http_app(path="/mcp", middleware=[Middleware(SecurityHeadersMiddleware)])
+    app = mcp.http_app(path="/mcp", middleware=[
+        Middleware(SecurityHeadersMiddleware),
+        Middleware(RegistrationLimitMiddleware, storage_dir=settings.data_dir / "oauth"),
+    ])
 
     inner_lifespan = app.router.lifespan_context
 

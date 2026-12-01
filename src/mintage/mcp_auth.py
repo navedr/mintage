@@ -6,6 +6,8 @@ import asyncio
 import json
 import logging
 import os
+import time
+from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -19,6 +21,7 @@ from key_value.aio.stores.filetree import (
     FileTreeV1KeySanitizationStrategy,
 )
 from key_value.aio.wrappers.encryption import FernetEncryptionWrapper
+from starlette.responses import JSONResponse
 
 from mintage.clock import utcnow
 from mintage.config import Settings
@@ -37,14 +40,15 @@ CLIENT_REGISTRATION_TTL = timedelta(days=30)
 CLIENTS_COLLECTION = "mcp-oauth-proxy-clients"  # FastMCP's collection name for registrations
 
 
-def expire_legacy_registrations(storage_dir: Path, now: datetime) -> int:
-    """Give registrations stored before the TTL existed an expiry, so cull can reclaim them.
+# Expiry bounds how long a registration lives, not how many exist: these bound the count.
+# Real use is a handful of clients (claude.ai, Claude Code on a few machines).
+MAX_REGISTRATIONS_PER_HOUR = 20
+MAX_STORED_REGISTRATIONS = 500
 
-    They get a full fresh lifetime rather than being deleted, so a connector that is in use
-    keeps working (its next refresh renews it). Returns how many records were updated.
-    """
-    updated = 0
-    expires = (now + CLIENT_REGISTRATION_TTL).isoformat()
+
+def _clients_dirs(storage_dir: Path) -> list[Path]:
+    """The on-disk folder(s) FastMCP keeps client registrations in."""
+    found = []
     for info_file in storage_dir.glob("*-info.json"):
         try:
             info = json.loads(info_file.read_text())
@@ -53,8 +57,61 @@ def expire_legacy_registrations(storage_dir: Path, now: datetime) -> int:
         if info.get("collection") != CLIENTS_COLLECTION:
             continue
         collection_dir = storage_dir / info_file.name.removesuffix("-info.json")
-        if not collection_dir.is_dir() or collection_dir.is_symlink():
-            continue
+        if collection_dir.is_dir() and not collection_dir.is_symlink():
+            found.append(collection_dir)
+    return found
+
+
+def stored_registrations(storage_dir: Path) -> int:
+    return sum(1 for d in _clients_dirs(storage_dir) for _ in d.glob("*.json"))
+
+
+class RegistrationLimitMiddleware:
+    """Rejects POST /register (429) past MAX_REGISTRATIONS_PER_HOUR or MAX_STORED_REGISTRATIONS.
+
+    /register needs no sign-in, so without a cap a script could fill DATA_DIR (which also
+    holds the database) within the 30-day expiry. While capped, adding a *new* connector waits;
+    connectors that are already registered keep working.
+    """
+
+    def __init__(self, app, storage_dir: Path, clock=time.monotonic) -> None:
+        self.app = app
+        self._storage_dir = storage_dir
+        self._clock = clock
+        self._recent: deque[float] = deque()
+
+    async def __call__(self, scope, receive, send):
+        if (scope["type"] == "http" and scope["method"] == "POST"
+                and scope["path"].rstrip("/") == "/register" and not self._admit()):
+            log.warning("client registration refused",
+                        extra={"event": "auth", "reason": "registration_limit"})
+            resp = JSONResponse({"error": "temporarily_unavailable",
+                                 "error_description": "Too many client registrations."},
+                                status_code=429, headers={"retry-after": "3600"})
+            return await resp(scope, receive, send)
+        return await self.app(scope, receive, send)
+
+    def _admit(self) -> bool:
+        now = self._clock()
+        while self._recent and now - self._recent[0] >= 3600:
+            self._recent.popleft()
+        if len(self._recent) >= MAX_REGISTRATIONS_PER_HOUR:
+            return False
+        if stored_registrations(self._storage_dir) >= MAX_STORED_REGISTRATIONS:
+            return False
+        self._recent.append(now)
+        return True
+
+
+def expire_legacy_registrations(storage_dir: Path, now: datetime) -> int:
+    """Give registrations stored before the TTL existed an expiry, so cull can reclaim them.
+
+    They get a full fresh lifetime rather than being deleted, so a connector that is in use
+    keeps working (its next refresh renews it). Returns how many records were updated.
+    """
+    updated = 0
+    expires = (now + CLIENT_REGISTRATION_TTL).isoformat()
+    for collection_dir in _clients_dirs(storage_dir):
         for entry_file in collection_dir.glob("*.json"):
             try:
                 entry = json.loads(entry_file.read_text())

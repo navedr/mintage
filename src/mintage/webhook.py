@@ -32,6 +32,7 @@ MAX_NEGATIVE_ENTRIES = 1024
 # Plaid rotates keys rarely: real traffic needs a lookup or two an hour.
 MAX_LOOKUPS_PER_WINDOW = 10
 LOOKUP_WINDOW_SECONDS = 300
+MAX_STALE_KEY_SECONDS = 24 * 3600
 SYNC_EVENTS = frozenset({
     ("TRANSACTIONS", "SYNC_UPDATES_AVAILABLE"),
     ("HOLDINGS", "DEFAULT_UPDATE"),
@@ -66,8 +67,11 @@ class WebhookVerifier:
                 self._lookups.popleft()
             if len(self._lookups) >= MAX_LOOKUPS_PER_WINDOW:
                 # Out of budget (likely forged kids): fail closed for unknown kids, but keep
-                # accepting a key we already verified so real webhooks aren't starved.
-                return cached[1] if cached is not None else None
+                # accepting a key we already verified so real webhooks aren't starved, for
+                # at most MAX_STALE_KEY_SECONDS so a key Plaid has retired can't live on.
+                if cached is not None and now - cached[0] < MAX_STALE_KEY_SECONDS:
+                    return cached[1]
+                return None
             self._lookups.append(now)
         try:
             key = self._gateway.get_webhook_key(kid)

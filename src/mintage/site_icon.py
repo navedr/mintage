@@ -37,7 +37,10 @@ MAX_REDIRECTS = 3
 MAX_CANDIDATES = 4
 TIMEOUT_SECONDS = 8.0  # per connect / read
 DEADLINE_SECONDS = 15.0  # whole fetch_site_icon call
-HEADERS = {"user-agent": "Mintage/1.0 (self-hosted)", "accept": "text/html,image/png,*/*"}
+# identity: no compressed bodies, so the byte caps below bound memory (a small gzip body can
+# decompress to gigabytes before any size check sees it).
+HEADERS = {"user-agent": "Mintage/1.0 (self-hosted)", "accept": "text/html,image/png,*/*",
+           "accept-encoding": "identity"}
 SIZES_RE = re.compile(r"(\d+)x(\d+)", re.I)
 
 Resolver = Callable[[str], list[str]]
@@ -123,6 +126,11 @@ def _get(client: httpx.Client, url: str, limit: int, resolve: Resolver, deadline
                 url = urljoin(url, resp.headers.get("location", ""))
                 continue
             if resp.status_code != 200:
+                return None
+            if resp.headers.get("content-encoding", "identity").strip().lower() not in (
+                    "", "identity"):
+                # Compressed although we asked for identity. Rejected before reading, so httpx
+                # never decompresses anything: with identity, iter_bytes yields the raw bytes.
                 return None
             body = b""
             for chunk in resp.iter_bytes():

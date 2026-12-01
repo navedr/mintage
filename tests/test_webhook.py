@@ -272,3 +272,17 @@ def test_known_key_still_works_while_budget_is_exhausted(keypair):
     for i in range(MAX_LOOKUPS_PER_WINDOW):  # ...but forged kids used up the budget
         v.verify(BODY, sign(keypair[0], BODY, iat=now[0], kid=f"forged-{i}"))
     assert v.verify(BODY, sign(keypair[0], BODY, iat=now[0])) is True
+
+
+def test_stale_key_is_not_trusted_forever(keypair):
+    from mintage.webhook import MAX_LOOKUPS_PER_WINDOW, MAX_STALE_KEY_SECONDS
+
+    g = CountingGateway()
+    g.webhook_keys[KID] = dict(keypair[1])
+    now = [1000.0]
+    v = WebhookVerifier(g, clock=lambda: now[0])
+    assert v.verify(BODY, sign(keypair[0], BODY, iat=now[0])) is True
+    now[0] += MAX_STALE_KEY_SECONDS  # a day without a successful refresh
+    for i in range(MAX_LOOKUPS_PER_WINDOW):  # and the budget is spent by forged kids
+        v.verify(BODY, sign(keypair[0], BODY, iat=now[0], kid=f"forged-{i}"))
+    assert v.verify(BODY, sign(keypair[0], BODY, iat=now[0])) is False

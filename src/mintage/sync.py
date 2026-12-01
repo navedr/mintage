@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
@@ -50,12 +51,19 @@ class _Pages:
 
 class SyncEngine:
     def __init__(self, engine: Engine, gateway, cipher: TokenCipher,
-                 clock: Callable[[], datetime] = utcnow) -> None:
+                 clock: Callable[[], datetime] = utcnow, branding_executor=None) -> None:
         self._engine = engine
         self._gateway = gateway
         self._cipher = cipher
         self._clock = clock
         self._lock = threading.Lock()
+        # Branding contacts the bank's own website, which can be slow in ways no timeout fully
+        # bounds (DNS, headers trickling in). It gets its own worker so it never holds the sync
+        # lock or the sync executor: a slow site only delays that bank's logo.
+        self._branding = branding_executor or ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="mintage-branding")
+        self._branding_pending: set[int] = set()
+        self._branding_lock = threading.Lock()
 
     def sync_all(self, trigger: str) -> list[SyncResult]:
         with self._engine.connect() as conn:
@@ -108,13 +116,26 @@ class SyncEngine:
                                    "count": len(pages.added) + len(pages.modified)})
         self._refresh_balances(item_id, token)
         self._sync_investments(item, token)
-        try:
-            branding.refresh_branding(self._engine, self._gateway, item_id, self._clock())
-        except Exception as exc:  # branding is cosmetic; never fail a sync over it
-            log.warning("branding refresh failed", extra={"event": "branding", "item_id": item_id,
-                                                          "error_code": type(exc).__name__})
+        self._schedule_branding(item_id)
         return SyncResult(item_id, ok=True, added=len(pages.added),
                           modified=len(pages.modified), removed=len(pages.removed))
+
+    def _schedule_branding(self, item_id: int) -> None:
+        with self._branding_lock:
+            if item_id in self._branding_pending:
+                return  # already queued or running for this bank
+            self._branding_pending.add(item_id)
+        self._branding.submit(self._refresh_branding, item_id)
+
+    def _refresh_branding(self, item_id: int) -> None:
+        try:
+            branding.refresh_branding(self._engine, self._gateway, item_id, self._clock())
+        except Exception as exc:  # branding is cosmetic; never fail anything over it
+            log.warning("branding refresh failed", extra={"event": "branding", "item_id": item_id,
+                                                          "error_code": type(exc).__name__})
+        finally:
+            with self._branding_lock:
+                self._branding_pending.discard(item_id)
 
     def _refresh_balances(self, item_id: int, token: str) -> None:
         """Best-effort daily balances: /transactions/sync only returns accounts that had new

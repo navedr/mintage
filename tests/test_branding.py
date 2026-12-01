@@ -9,7 +9,7 @@ from mintage.store import repo
 from mintage.store.db import init_db
 from mintage.sync import SyncEngine
 from tests.factories import seed_item
-from tests.fakes import TINY_PNG_B64, FakeGateway, sync_page
+from tests.fakes import TINY_PNG_B64, FakeGateway, InlineExecutor, sync_page
 
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
 
@@ -61,7 +61,8 @@ def test_successful_sync_refreshes_branding_and_never_fails_because_of_it(engine
     gateway.institution_error = RuntimeError("boom")
     item_id = seed_item(engine, cipher)
     gateway.sync_script = [sync_page()]
-    result = SyncEngine(engine, gateway, cipher, clock=lambda: NOW).sync_item(item_id, "manual")
+    result = SyncEngine(engine, gateway, cipher, clock=lambda: NOW,
+                        branding_executor=InlineExecutor()).sync_item(item_id, "manual")
     assert result.ok is True
     assert ("get_institution", "ins_1") in gateway.calls
 

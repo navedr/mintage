@@ -8,7 +8,7 @@ from mintage.store import repo
 from mintage.store.schema import holdings, investment_transactions, securities
 from mintage.sync import SyncEngine
 from tests.factories import inv_account, plaid_holding, plaid_inv_txn, plaid_security, seed_item
-from tests.fakes import FakeGateway, sync_page
+from tests.fakes import FakeGateway, InlineExecutor, sync_page
 
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
 
@@ -30,7 +30,8 @@ def txn_resp(txns, total=None, secs=None):
 def setup(engine, cipher):
     gateway = FakeGateway()
     item_id = seed_item(engine, cipher)
-    eng = SyncEngine(engine, gateway, cipher, clock=lambda: NOW)
+    eng = SyncEngine(engine, gateway, cipher, clock=lambda: NOW,
+                     branding_executor=InlineExecutor())
     return gateway, item_id, eng
 
 

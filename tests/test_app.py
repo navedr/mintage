@@ -179,3 +179,15 @@ def test_unrelated_paths_not_affected_by_root_redirect(client):
     assert r.status_code == 404
     r = client.post("/", follow_redirects=False)
     assert r.status_code != 302
+
+
+REG = {"redirect_uris": ["https://claude.ai/api/mcp/auth_callback"], "client_name": "probe",
+       "token_endpoint_auth_method": "none",
+       "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"]}
+
+
+def test_register_is_rate_limited(client, monkeypatch):
+    from mintage import mcp_auth
+    monkeypatch.setattr(mcp_auth, "MAX_REGISTRATIONS_PER_HOUR", 2)
+    assert [client.post("/register", json=REG).status_code for _ in range(3)] == [201, 201, 429]
+    assert client.get("/healthz").status_code == 200  # nothing else is affected

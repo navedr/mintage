@@ -17,6 +17,7 @@ from mintage.store import queries, repo
 from mintage.store.queries import TxnFilter
 from mintage.store.schema import holdings
 from mintage.sync import SyncEngine
+from tests.fakes import InlineExecutor
 
 pytestmark = pytest.mark.sandbox
 CLIENT_ID = os.environ.get("PLAID_SANDBOX_CLIENT_ID")
@@ -45,7 +46,7 @@ def test_link_sync_break_and_fix(raw_api, engine, cipher):
                                    access_token_enc=cipher.encrypt(access_token),
                                    now="2026-11-29T00:00:00+00:00")
     try:
-        sync = SyncEngine(engine, gateway, cipher)
+        sync = SyncEngine(engine, gateway, cipher, branding_executor=InlineExecutor())
 
         def investments_ready() -> bool:
             with engine.connect() as c:

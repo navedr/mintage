@@ -176,3 +176,20 @@ def test_ignores_proxy_settings_from_the_environment(monkeypatch):
     monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", fake_connect)
     fetch_site_icon("https://www.bank.example", resolve=PUBLIC)
     assert "10.0.0.9" not in connected
+
+
+def test_asks_for_and_only_accepts_uncompressed_responses():
+    import gzip
+    sent = []
+
+    def handler(request):
+        sent.append(request.headers.get("accept-encoding"))
+        if request.url.path == "/":
+            return httpx.Response(200, text="<html></html>")
+        # a gzip "bomb": tiny on the wire, far past MAX_ICON_BYTES once decoded
+        return httpx.Response(200, content=gzip.compress(b"\x00" * 5_000_000),
+                              headers={"content-encoding": "gzip"})
+
+    c = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False)
+    assert fetch_site_icon("https://www.bank.example", client=c, resolve=PUBLIC) is None
+    assert sent and set(sent) == {"identity"}

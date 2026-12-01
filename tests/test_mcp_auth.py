@@ -9,10 +9,12 @@ from fastmcp.server.auth.auth import AccessToken
 from fastmcp.server.auth.providers.github import GitHubTokenVerifier
 from starlette.testclient import TestClient
 
+from mintage import mcp_auth
 from mintage.mcp_auth import (
     ALLOWED_CLIENT_REDIRECTS,
     CLIENT_REGISTRATION_TTL,
     AllowedUserVerifier,
+    RegistrationLimitMiddleware,
     build_auth,
     expire_legacy_registrations,
 )
@@ -131,3 +133,33 @@ def test_legacy_registrations_get_an_expiry_and_are_kept(settings, client):
     assert after["expires_at"] == (now + CLIENT_REGISTRATION_TTL).isoformat()
     assert after["value"] == entry["value"]  # record kept: an active connector keeps working
     assert expire_legacy_registrations(settings.data_dir / "oauth", now) == 0
+
+
+def _limited_client(settings, clock):
+    mcp = FastMCP("t", auth=build_auth(settings)[0])
+    app = RegistrationLimitMiddleware(mcp.http_app(path="/mcp"),
+                                      storage_dir=settings.data_dir / "oauth", clock=clock)
+    return TestClient(app, base_url="https://testserver")
+
+
+def test_registration_rate_resets_after_an_hour(settings, monkeypatch):
+    monkeypatch.setattr(mcp_auth, "MAX_REGISTRATIONS_PER_HOUR", 2)
+    now = [0.0]
+    with _limited_client(settings, lambda: now[0]) as c:
+        codes = [_register(c, "https://claude.ai/api/mcp/auth_callback").status_code
+                 for _ in range(3)]
+        assert codes == [201, 201, 429]
+        now[0] += 3600
+        assert _register(c, "https://claude.ai/api/mcp/auth_callback").status_code == 201
+
+
+def test_stored_registrations_are_capped(settings, monkeypatch):
+    monkeypatch.setattr(mcp_auth, "MAX_STORED_REGISTRATIONS", 2)
+    now = [0.0]
+    with _limited_client(settings, lambda: now[0]) as c:
+        for _ in range(2):
+            assert _register(c, "https://claude.ai/api/mcp/auth_callback").status_code == 201
+            now[0] += 3600  # stay clear of the hourly limit
+        r = _register(c, "https://claude.ai/api/mcp/auth_callback")
+        assert r.status_code == 429 and r.headers["retry-after"] == "3600"
+    assert mcp_auth.stored_registrations(settings.data_dir / "oauth") == 2

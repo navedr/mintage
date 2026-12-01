@@ -6,7 +6,7 @@ from mintage.store import repo
 from mintage.store.schema import sync_runs, transactions
 from mintage.sync import MUTATION_ERROR, SyncEngine
 from tests.factories import plaid_txn, seed_item
-from tests.fakes import FakeGateway, sync_page
+from tests.fakes import FakeGateway, InlineExecutor, sync_page
 
 
 @pytest.fixture
@@ -16,7 +16,7 @@ def gateway():
 
 @pytest.fixture
 def sync(engine, gateway, cipher):
-    return SyncEngine(engine, gateway, cipher)
+    return SyncEngine(engine, gateway, cipher, branding_executor=InlineExecutor())
 
 
 def _txn_count(engine):
@@ -144,3 +144,32 @@ def test_accounts_get_failure_never_fails_the_sync(engine, gateway, sync, cipher
     result = sync.sync_item(item_id, "manual")
     assert (result.ok, result.added) == (True, 1)
     assert _balance(engine) == 120050  # balance from the sync response is kept
+
+
+class HeldExecutor:
+    """Queues work without running it, like a branding worker stuck on a slow website."""
+
+    def __init__(self):
+        self.queued: list[tuple] = []
+
+    def submit(self, fn, *args):
+        self.queued.append((fn, args))
+
+
+def test_slow_branding_never_holds_up_syncs(engine, gateway, cipher):
+    held = HeldExecutor()
+    sync = SyncEngine(engine, gateway, cipher, branding_executor=held)
+    item_id = seed_item(engine, cipher)
+    gateway.sync_script = [sync_page(added=[plaid_txn()], next_cursor="c1"),
+                           sync_page(next_cursor="c2")]
+    assert sync.sync_item(item_id, "manual").ok
+    assert sync._lock.acquire(blocking=False)  # branding is queued, the sync lock is free
+    sync._lock.release()
+    assert sync.sync_item(item_id, "manual").ok  # the next sync runs while branding hangs
+    assert len(held.queued) == 1  # and doesn't queue a second branding job for the same bank
+
+    fn, args = held.queued.pop()
+    fn(*args)  # the slow fetch finally finishes
+    gateway.sync_script = [sync_page(next_cursor="c3")]
+    sync.sync_item(item_id, "manual")
+    assert len(held.queued) == 1  # once it's done, the next sync may queue branding again
