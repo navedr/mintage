@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
+from datetime import datetime, timedelta
+from pathlib import Path
 
 from cryptography.fernet import Fernet
 from fastmcp.server.auth.auth import AccessToken
@@ -16,6 +20,7 @@ from key_value.aio.stores.filetree import (
 )
 from key_value.aio.wrappers.encryption import FernetEncryptionWrapper
 
+from mintage.clock import utcnow
 from mintage.config import Settings
 
 log = logging.getLogger("mintage.auth")
@@ -26,6 +31,43 @@ ALLOWED_CLIENT_REDIRECTS = [
     "http://localhost:*",
     "http://127.0.0.1:*",
 ]
+# /register is unauthenticated, so every registration must expire. FastMCP renews the lifetime
+# on each token exchange or refresh, so a connector that keeps refreshing never loses it.
+CLIENT_REGISTRATION_TTL = timedelta(days=30)
+CLIENTS_COLLECTION = "mcp-oauth-proxy-clients"  # FastMCP's collection name for registrations
+
+
+def expire_legacy_registrations(storage_dir: Path, now: datetime) -> int:
+    """Give registrations stored before the TTL existed an expiry, so cull can reclaim them.
+
+    They get a full fresh lifetime rather than being deleted, so a connector that is in use
+    keeps working (its next refresh renews it). Returns how many records were updated.
+    """
+    updated = 0
+    expires = (now + CLIENT_REGISTRATION_TTL).isoformat()
+    for info_file in storage_dir.glob("*-info.json"):
+        try:
+            info = json.loads(info_file.read_text())
+        except (OSError, ValueError):
+            continue
+        if info.get("collection") != CLIENTS_COLLECTION:
+            continue
+        collection_dir = storage_dir / info_file.name.removesuffix("-info.json")
+        if not collection_dir.is_dir() or collection_dir.is_symlink():
+            continue
+        for entry_file in collection_dir.glob("*.json"):
+            try:
+                entry = json.loads(entry_file.read_text())
+            except (OSError, ValueError):
+                continue
+            if not isinstance(entry, dict) or entry.get("expires_at"):
+                continue
+            entry["expires_at"] = expires
+            tmp = entry_file.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(entry))
+            os.replace(tmp, entry_file)
+            updated += 1
+    return updated
 
 
 async def cull_loop(store: FileTreeStore, interval_seconds: float = 3600) -> None:
@@ -61,10 +103,15 @@ class AllowedUserVerifier(GitHubTokenVerifier):
         return result
 
 
-def build_auth(settings: Settings) -> tuple[OAuthProxy, FileTreeStore]:
+def build_auth(settings: Settings, now: datetime | None = None
+               ) -> tuple[OAuthProxy, FileTreeStore]:
     """Return the provider and its raw file store (the caller must cull expired entries)."""
     storage_dir = settings.data_dir / "oauth"
     storage_dir.mkdir(parents=True, exist_ok=True)
+    legacy = expire_legacy_registrations(storage_dir, now or utcnow())
+    if legacy:
+        log.info("gave old client registrations an expiry",
+                 extra={"event": "oauth_cull", "count": legacy})
     store = FileTreeStore(
         data_directory=storage_dir,
         key_sanitization_strategy=FileTreeV1KeySanitizationStrategy(storage_dir),
@@ -87,5 +134,6 @@ def build_auth(settings: Settings) -> tuple[OAuthProxy, FileTreeStore]:
         ),
         jwt_signing_key=settings.jwt_signing_key,
         require_authorization_consent=True,
+        client_registration_ttl_seconds=int(CLIENT_REGISTRATION_TTL.total_seconds()),
     )
     return provider, store

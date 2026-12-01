@@ -13,7 +13,7 @@ from fastmcp import FastMCP
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
-from mintage.admin.deps import AdminDeps, csrf_ok, current_session, render
+from mintage.admin.deps import AdminDeps
 from mintage.admin.github import GitHubAuthError
 from mintage.admin.sessions import ABSOLUTE_TTL, LOGIN_COOKIE, SESSION_COOKIE
 
@@ -87,16 +87,4 @@ def register_auth_routes(mcp: FastMCP, deps: AdminDeps) -> None:
                         secure=True, httponly=True, samesite="lax", path="/")
         resp.delete_cookie(LOGIN_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
         log.info("admin login", extra={"event": "admin_login"})
-        return resp
-
-    @mcp.custom_route("/admin/logout", methods=["POST"])
-    async def logout(request: Request):
-        session = current_session(deps, request)
-        form = await request.form()
-        if session is None or not csrf_ok(deps, request, session, form.get("csrf")):
-            return render(deps, "message.html", status_code=403, title="Forbidden",
-                          message="Invalid or expired request.")
-        deps.sessions.destroy(request.cookies.get(SESSION_COOKIE))
-        resp = RedirectResponse("/admin/login?signed_out=1", status_code=303)
-        resp.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
         return resp

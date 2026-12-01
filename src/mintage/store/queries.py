@@ -233,13 +233,26 @@ def visible_accounts(conn: Connection) -> list[RowMapping]:
     return list(conn.execute(stmt).mappings().all())
 
 
-def item_health(conn: Connection) -> list[ItemHealth]:
-    count = (select(func.count()).select_from(a).where(a.c.item_id == i.c.id)
-             .scalar_subquery())
+def item_health(conn: Connection, *, visible_only: bool = False) -> list[ItemHealth]:
+    """Health per linked bank. The admin view (default) counts every account.
+
+    visible_only (for MCP tools) counts only visible accounts and leaves out a bank whose
+    accounts are all hidden. A bank with no accounts yet (linked, not synced) stays in, so
+    Claude can still say its first sync hasn't happened.
+    """
+    def accounts_of_item(*conds):
+        return (select(func.count()).select_from(a).where(a.c.item_id == i.c.id, *conds)
+                .scalar_subquery())
+
+    total = accounts_of_item()
+    count = accounts_of_item(a.c.hidden.is_(False)) if visible_only else total
+    conds = [i.c.removed_at.is_(None)]
+    if visible_only:
+        conds.append(or_(count > 0, total == 0))
     rows = conn.execute(
         select(i.c.id, i.c.institution_name, i.c.status, i.c.error_code, i.c.last_success_at,
                count.label("n"))
-        .where(i.c.removed_at.is_(None)).order_by(i.c.id)
+        .where(*conds).order_by(i.c.id)
     ).all()
     return [ItemHealth(r.id, r.institution_name, r.status, r.error_code,
                        r.last_success_at, int(r.n))

@@ -8,7 +8,7 @@ from starlette.testclient import TestClient
 
 from mintage.admin import deps as deps_mod
 from mintage.admin.auth_routes import register_auth_routes
-from mintage.admin.deps import AdminDeps, make_templates
+from mintage.admin.deps import AdminDeps
 from mintage.admin.sessions import SESSION_COOKIE, SessionStore
 from tests.fakes import FakeGateway, FakeGitHub
 
@@ -29,7 +29,7 @@ def clock():
 def build(settings, engine, cipher, clock, github):
     deps = AdminDeps(settings=settings, engine=engine, sessions=SessionStore(engine, clock),
                      github=github, gateway=FakeGateway(), sync=None, cipher=cipher,
-                     executor=None, templates=make_templates(), clock=clock)
+                     executor=None, clock=clock)
     mcp = FastMCP("t")
     register_auth_routes(mcp, deps)
 
@@ -113,18 +113,13 @@ def test_idle_and_absolute_expiry(settings, engine, cipher, clock):
     assert client.get("/admin").text == "out"
 
 
-def test_logout_requires_csrf_and_origin(settings, engine, cipher, clock):
-    client, deps = build(settings, engine, cipher, clock, FakeGitHub())
-    login(client)
-    assert client.post("/admin/logout", data={"csrf": "wrong"},
-                       headers={"origin": "https://testserver"}).status_code == 403
-    session = deps.sessions.lookup(client.cookies.get(SESSION_COOKIE))
-    assert client.post("/admin/logout", data={"csrf": session.csrf_token},
-                       headers={"origin": "https://evil.example"}).status_code == 403
-    r = client.post("/admin/logout", data={"csrf": session.csrf_token},
-                    headers={"origin": "https://testserver"}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/admin/login?signed_out=1"
-    assert client.get("/admin").text == "out"
+def test_form_logout_route_is_gone(settings, engine, cipher, clock):
+    """Sign-out is /admin/api/logout (JSON). No route parses multipart bodies, so an
+    unauthenticated upload can't spool files into /tmp."""
+    client, _ = build(settings, engine, cipher, clock, FakeGitHub())
+    r = client.post("/admin/logout", files={"f": ("x.bin", b"\0" * 4096)},
+                    headers={"origin": "https://testserver"})
+    assert r.status_code in (404, 405)
 
 
 def test_session_ids_stored_hashed(settings, engine, cipher, clock):

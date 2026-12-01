@@ -5,11 +5,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
-from jinja2 import Environment, PackageLoader, select_autoescape
 from sqlalchemy import Engine
-from starlette.datastructures import FormData
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse
+from starlette.responses import JSONResponse
 
 from mintage.admin.sessions import SESSION_COOKIE, AdminSession, SessionStore
 from mintage.config import Settings
@@ -26,17 +24,7 @@ class AdminDeps:
     sync: object
     cipher: TokenCipher
     executor: object
-    templates: Environment
     clock: Callable[[], datetime]
-
-
-def make_templates() -> Environment:
-    return Environment(loader=PackageLoader("mintage", "admin/templates"),
-                       autoescape=select_autoescape(["html"]))
-
-
-def render(deps: AdminDeps, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
-    return HTMLResponse(deps.templates.get_template(name).render(**ctx), status_code=status_code)
 
 
 def current_session(deps: AdminDeps, request: Request) -> AdminSession | None:
@@ -47,17 +35,6 @@ def csrf_ok(deps: AdminDeps, request: Request, session: AdminSession, supplied: 
     if request.headers.get("origin") != deps.settings.origin:
         return False
     return bool(supplied) and hmac.compare_digest(supplied, session.csrf_token)
-
-
-async def form_guard(
-    deps: AdminDeps, request: Request
-) -> tuple[AdminSession, FormData] | tuple[None, None]:
-    """(session, form) for a valid, CSRF-checked form POST; (None, None) otherwise."""
-    session = current_session(deps, request)
-    form = await request.form()
-    if session is None or not csrf_ok(deps, request, session, form.get("csrf")):
-        return None, None
-    return session, form
 
 
 def json_error(status: int, code: str) -> JSONResponse:

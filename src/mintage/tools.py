@@ -67,7 +67,7 @@ def _cents(value: int | None) -> str | None:
 
 
 def _envelope(conn: Connection, now: datetime) -> dict:
-    health = queries.item_health(conn)
+    health = queries.item_health(conn, visible_only=True)
     warnings: list[str] = []
     if not health:
         return {"data_as_of": None,
@@ -183,7 +183,7 @@ def spending_summary_impl(conn: Connection, now: datetime, *, start_date: str | 
 
 def connection_status_impl(conn: Connection, now: datetime) -> dict:
     items = []
-    for h in queries.item_health(conn):
+    for h in queries.item_health(conn, visible_only=True):
         age = (int((now - parse_iso(h.last_success_at)).total_seconds() // 3600)
                if h.last_success_at else None)
         items.append({

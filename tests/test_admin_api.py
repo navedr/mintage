@@ -7,7 +7,7 @@ from starlette.testclient import TestClient
 
 from mintage import branding
 from mintage.admin.api import register_admin_api
-from mintage.admin.deps import AdminDeps, make_templates
+from mintage.admin.deps import AdminDeps
 from mintage.admin.sessions import SESSION_COOKIE, SessionStore
 from mintage.store import repo
 from mintage.store.schema import accounts, items
@@ -23,7 +23,7 @@ def ctx(settings, engine, cipher):
     clock = lambda: datetime(2026, 11, 29, 12, 0, tzinfo=UTC)  # noqa: E731
     deps = AdminDeps(settings=settings, engine=engine, sessions=SessionStore(engine, clock),
                      github=FakeGitHub(), gateway=FakeGateway(), sync=RecordingSync(),
-                     cipher=cipher, executor=InlineExecutor(), templates=make_templates(),
+                     cipher=cipher, executor=InlineExecutor(),
                      clock=clock)
     mcp = FastMCP("t")
     register_admin_api(mcp, deps)

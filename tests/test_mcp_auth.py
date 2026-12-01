@@ -1,5 +1,7 @@
 import base64
 import hashlib
+import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastmcp import FastMCP
@@ -7,7 +9,13 @@ from fastmcp.server.auth.auth import AccessToken
 from fastmcp.server.auth.providers.github import GitHubTokenVerifier
 from starlette.testclient import TestClient
 
-from mintage.mcp_auth import ALLOWED_CLIENT_REDIRECTS, AllowedUserVerifier, build_auth
+from mintage.mcp_auth import (
+    ALLOWED_CLIENT_REDIRECTS,
+    CLIENT_REGISTRATION_TTL,
+    AllowedUserVerifier,
+    build_auth,
+    expire_legacy_registrations,
+)
 
 
 def _token(sub: str) -> AccessToken:
@@ -93,3 +101,33 @@ def test_metadata_advertises_our_issuer(client):
 def test_oauth_state_persists_under_data_dir(settings, client):
     _register(client, "https://claude.ai/api/mcp/auth_callback")
     assert any((settings.data_dir / "oauth").rglob("*"))
+
+
+def _client_files(settings):
+    oauth = settings.data_dir / "oauth"
+    return [p for p in oauth.glob("*/*.json") if "oauth_proxy_clients" in p.parent.name]
+
+
+def test_registrations_expire(settings, client):
+    """/register is unauthenticated: every stored registration must carry an expiry."""
+    _register(client, "https://claude.ai/api/mcp/auth_callback")
+    files = _client_files(settings)
+    assert files
+    for f in files:
+        expires = datetime.fromisoformat(json.loads(f.read_text())["expires_at"])
+        assert timedelta(days=29) < expires - datetime.now(UTC) <= CLIENT_REGISTRATION_TTL
+
+
+def test_legacy_registrations_get_an_expiry_and_are_kept(settings, client):
+    _register(client, "https://claude.ai/api/mcp/auth_callback")
+    (f,) = _client_files(settings)
+    entry = json.loads(f.read_text())
+    del entry["expires_at"]  # as written before the TTL existed
+    f.write_text(json.dumps(entry))
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+
+    assert expire_legacy_registrations(settings.data_dir / "oauth", now) == 1
+    after = json.loads(f.read_text())
+    assert after["expires_at"] == (now + CLIENT_REGISTRATION_TTL).isoformat()
+    assert after["value"] == entry["value"]  # record kept: an active connector keeps working
+    assert expire_legacy_registrations(settings.data_dir / "oauth", now) == 0

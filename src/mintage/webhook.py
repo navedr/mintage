@@ -8,6 +8,7 @@ import json
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 
 import jwt
@@ -26,6 +27,11 @@ MAX_BODY_BYTES = 64 * 1024
 KEY_TTL_SECONDS = 3600
 NEGATIVE_TTL_SECONDS = 300
 MAX_NEGATIVE_ENTRIES = 1024
+# Plaid lookups for keys we don't hold, across all kids. Anyone can send a webhook with a
+# made-up kid, so without a shared budget each one costs a Plaid call and a worker thread.
+# Plaid rotates keys rarely: real traffic needs a lookup or two an hour.
+MAX_LOOKUPS_PER_WINDOW = 10
+LOOKUP_WINDOW_SECONDS = 300
 SYNC_EVENTS = frozenset({
     ("TRANSACTIONS", "SYNC_UPDATES_AVAILABLE"),
     ("HOLDINGS", "DEFAULT_UPDATE"),
@@ -44,6 +50,7 @@ class WebhookVerifier:
         self._clock = clock
         self._keys: dict[str, tuple[float, dict]] = {}
         self._failed: dict[str, float] = {}
+        self._lookups: deque[float] = deque()  # start times of recent Plaid key lookups
         self._lock = threading.Lock()
 
     def _key(self, kid: str) -> dict | None:
@@ -55,6 +62,13 @@ class WebhookVerifier:
             failed_at = self._failed.get(kid)
             if failed_at is not None and now - failed_at < NEGATIVE_TTL_SECONDS:
                 return None
+            while self._lookups and now - self._lookups[0] >= LOOKUP_WINDOW_SECONDS:
+                self._lookups.popleft()
+            if len(self._lookups) >= MAX_LOOKUPS_PER_WINDOW:
+                # Out of budget (likely forged kids): fail closed for unknown kids, but keep
+                # accepting a key we already verified so real webhooks aren't starved.
+                return cached[1] if cached is not None else None
+            self._lookups.append(now)
         try:
             key = self._gateway.get_webhook_key(kid)
         except (PlaidError, KeyError):

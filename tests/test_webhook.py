@@ -244,3 +244,31 @@ def test_concurrent_unknown_kids(keypair):
         assert len(v._failed) <= 64
     finally:
         webhook.MAX_NEGATIVE_ENTRIES = old
+
+
+def test_unknown_kid_lookups_share_one_budget(keypair):
+    from mintage.webhook import LOOKUP_WINDOW_SECONDS, MAX_LOOKUPS_PER_WINDOW
+
+    g = CountingGateway()
+    now = [1000.0]
+    v = WebhookVerifier(g, clock=lambda: now[0])
+    for i in range(MAX_LOOKUPS_PER_WINDOW * 5):  # every forged kid is a different one
+        assert v.verify(BODY, sign(keypair[0], BODY, iat=now[0], kid=f"forged-{i}")) is False
+    assert len(_fetches(g)) == MAX_LOOKUPS_PER_WINDOW
+    now[0] += LOOKUP_WINDOW_SECONDS
+    assert v.verify(BODY, sign(keypair[0], BODY, iat=now[0], kid="later")) is False
+    assert len(_fetches(g)) == MAX_LOOKUPS_PER_WINDOW + 1
+
+
+def test_known_key_still_works_while_budget_is_exhausted(keypair):
+    from mintage.webhook import KEY_TTL_SECONDS, MAX_LOOKUPS_PER_WINDOW
+
+    g = CountingGateway()
+    g.webhook_keys[KID] = dict(keypair[1])
+    now = [1000.0]
+    v = WebhookVerifier(g, clock=lambda: now[0])
+    assert v.verify(BODY, sign(keypair[0], BODY, iat=now[0])) is True
+    now[0] += KEY_TTL_SECONDS + 1  # cached key is due for a refresh...
+    for i in range(MAX_LOOKUPS_PER_WINDOW):  # ...but forged kids used up the budget
+        v.verify(BODY, sign(keypair[0], BODY, iat=now[0], kid=f"forged-{i}"))
+    assert v.verify(BODY, sign(keypair[0], BODY, iat=now[0])) is True

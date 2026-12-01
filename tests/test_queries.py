@@ -204,6 +204,23 @@ def test_visible_accounts_and_item_health(engine, seeded):
                                          error_code=None, last_success_at=NOW, account_count=3)]
 
 
+def test_item_health_for_tools_ignores_hidden_accounts(engine, cipher, seeded):
+    fresh = seed_item(engine, cipher, plaid_item_id="item-2", institution_name="New Bank")
+    with engine.connect() as c:
+        visible = queries.item_health(c, visible_only=True)
+    # acc-hidden isn't counted; a just-linked bank with no accounts yet is still reported
+    assert [(h.item_id, h.account_count) for h in visible] == [(seeded, 2), (fresh, 0)]
+
+    with engine.begin() as c:
+        for acct in ("acc-1", "acc-cad"):
+            repo.set_account_hidden(c, acct, True)
+    with engine.connect() as c:
+        assert [h.item_id for h in queries.item_health(c, visible_only=True)] == [fresh]
+        # the admin view still shows every bank and every account
+        assert [(h.item_id, h.account_count) for h in queries.item_health(c)] == [
+            (seeded, 3), (fresh, 0)]
+
+
 # ---- exact filters (insights) -------------------------------------------------
 
 def test_exact_merchant_and_category_filters(engine, seeded):

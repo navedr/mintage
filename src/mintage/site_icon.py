@@ -2,7 +2,13 @@
 
 Reads the icon links the bank's homepage declares (largest PNG first), then the standard
 /apple-touch-icon.png. Only HTTPS, only public addresses, small downloads, PNGs of at least
-48px. Anything else returns None and the bank keeps its initials.
+48px, and DEADLINE_SECONDS for the whole attempt (it runs inside a sync). Anything else
+returns None and the bank keeps its initials.
+
+The public-address check is enforced at connect time by _PublicOnlyBackend: the connection
+goes to the very address that was checked, so a DNS answer that changes between the check
+and the connect (DNS rebinding) can't steer it to a private one. TLS still verifies the
+certificate against the hostname.
 """
 
 from __future__ import annotations
@@ -13,10 +19,12 @@ import logging
 import re
 import socket
 import struct
+import time
 from collections.abc import Callable
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
+import httpcore
 import httpx
 
 log = logging.getLogger("mintage.branding")
@@ -27,26 +35,68 @@ MAX_ICON_BYTES = 200_000
 MIN_SIDE, MAX_SIDE = 48, 1024
 MAX_REDIRECTS = 3
 MAX_CANDIDATES = 4
-TIMEOUT = httpx.Timeout(8.0)
+TIMEOUT_SECONDS = 8.0  # per connect / read
+DEADLINE_SECONDS = 15.0  # whole fetch_site_icon call
 HEADERS = {"user-agent": "Mintage/1.0 (self-hosted)", "accept": "text/html,image/png,*/*"}
 SIZES_RE = re.compile(r"(\d+)x(\d+)", re.I)
 
 Resolver = Callable[[str], list[str]]
+Clock = Callable[[], float]
 
 
 def _resolve(host: str) -> list[str]:
     return [info[4][0] for info in socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)]
 
 
-def _public(host: str, resolve: Resolver) -> bool:
+def _public_addresses(host: str, resolve: Resolver) -> list[str]:
+    """The host's addresses if every one of them is public, else []."""
     try:
         addrs = resolve(host)
     except (OSError, UnicodeError):
-        return False
+        return []
     try:
-        return bool(addrs) and all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addrs)
+        ok = bool(addrs) and all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addrs)
     except ValueError:
-        return False
+        return []
+    return list(dict.fromkeys(addrs)) if ok else []
+
+
+def _public(host: str, resolve: Resolver) -> bool:
+    return bool(_public_addresses(host, resolve))
+
+
+class _PublicOnlyBackend(httpcore.SyncBackend):
+    """Resolves once, checks, and connects to that same address (no second DNS lookup)."""
+
+    def __init__(self, resolve: Resolver) -> None:
+        self._resolve = resolve
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        addrs = _public_addresses(host, self._resolve)
+        if not addrs:
+            raise httpcore.ConnectError(f"refusing non-public address for {host}")
+        last: Exception | None = None
+        for addr in addrs:
+            try:
+                return super().connect_tcp(addr, port, timeout=timeout,
+                                           local_address=local_address,
+                                           socket_options=socket_options)
+            except httpcore.ConnectError as exc:
+                last = exc
+        raise last  # type: ignore[misc]
+
+
+class _PinnedTransport(httpx.HTTPTransport):
+    def __init__(self, resolve: Resolver) -> None:
+        super().__init__(trust_env=False)
+        self._pool = httpcore.ConnectionPool(ssl_context=httpx.create_ssl_context(),
+                                             network_backend=_PublicOnlyBackend(resolve))
+
+
+def _client(resolve: Resolver) -> httpx.Client:
+    # trust_env=False: no proxy from the environment, which would connect on our behalf.
+    return httpx.Client(transport=_PinnedTransport(resolve), follow_redirects=False,
+                        trust_env=False)
 
 
 def _https_url(url: str) -> bool:
@@ -57,12 +107,18 @@ def _https_url(url: str) -> bool:
     return p.scheme == "https" and bool(p.hostname)
 
 
-def _get(client: httpx.Client, url: str, limit: int, resolve: Resolver) -> tuple[str, bytes] | None:
-    """GET with manual redirects (each hop re-checked) and a byte cap. Returns (final url, body)."""
+def _get(client: httpx.Client, url: str, limit: int, resolve: Resolver, deadline: float,
+         clock: Clock) -> tuple[str, bytes] | None:
+    """GET with manual redirects (each hop re-checked), a byte cap and an overall deadline.
+    Returns (final url, body)."""
     for _ in range(MAX_REDIRECTS + 1):
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return None
         if not _https_url(url) or not _public(urlparse(url).hostname, resolve):
             return None
-        with client.stream("GET", url, headers=HEADERS, timeout=TIMEOUT) as resp:
+        timeout = httpx.Timeout(min(TIMEOUT_SECONDS, remaining))
+        with client.stream("GET", url, headers=HEADERS, timeout=timeout) as resp:
             if resp.is_redirect:
                 url = urljoin(url, resp.headers.get("location", ""))
                 continue
@@ -71,7 +127,8 @@ def _get(client: httpx.Client, url: str, limit: int, resolve: Resolver) -> tuple
             body = b""
             for chunk in resp.iter_bytes():
                 body += chunk
-                if len(body) > limit:
+                # a trickling server stays under every per-read timeout: cap the total time
+                if len(body) > limit or clock() > deadline:
                     return None
             return str(resp.url), body
     return None
@@ -109,16 +166,17 @@ def _png_side(data: bytes) -> int | None:
 
 
 def fetch_site_icon(site_url: str | None, *, client: httpx.Client | None = None,
-                    resolve: Resolver = _resolve) -> str | None:
+                    resolve: Resolver = _resolve, clock: Clock = time.monotonic) -> str | None:
     """Base64 PNG of the bank's icon, or None."""
     if not site_url or not _https_url(site_url):
         return None
     own = client is None
-    client = client or httpx.Client(follow_redirects=False)
+    client = client or _client(resolve)
+    deadline = clock() + DEADLINE_SECONDS
     try:
         origin = "https://" + urlparse(site_url).netloc + "/"
         candidates: list[str] = []
-        page = _get(client, origin, MAX_PAGE_BYTES, resolve)
+        page = _get(client, origin, MAX_PAGE_BYTES, resolve, deadline, clock)
         if page is not None:
             final_url, body = page
             parser = _IconLinks()  # html.parser is lenient: malformed markup doesn't raise
@@ -128,12 +186,12 @@ def fetch_site_icon(site_url: str | None, *, client: httpx.Client | None = None,
             origin = "https://" + urlparse(final_url).netloc + "/"
         candidates.append(urljoin(origin, "/apple-touch-icon.png"))
         for url in list(dict.fromkeys(candidates))[:MAX_CANDIDATES + 1]:
-            got = _get(client, url, MAX_ICON_BYTES, resolve)
+            got = _get(client, url, MAX_ICON_BYTES, resolve, deadline, clock)
             side = _png_side(got[1]) if got else None
             if side is not None and MIN_SIDE <= side <= MAX_SIDE:
                 return base64.b64encode(got[1]).decode()
         return None
-    except (httpx.HTTPError, OSError, ValueError) as exc:
+    except (httpx.HTTPError, httpcore.ConnectError, OSError, ValueError) as exc:
         log.info("site icon fetch failed", extra={"event": "branding",
                                                   "error_code": type(exc).__name__})
         return None

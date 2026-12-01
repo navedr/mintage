@@ -2,10 +2,11 @@ import base64
 import struct
 import zlib
 
+import httpcore
 import httpx
 import pytest
 
-from mintage.site_icon import fetch_site_icon
+from mintage.site_icon import DEADLINE_SECONDS, fetch_site_icon
 
 
 def png(size: int) -> bytes:
@@ -114,3 +115,64 @@ def test_network_errors_return_none():
         raise httpx.ConnectError("down")
     c = httpx.Client(transport=httpx.MockTransport(boom))
     assert fetch_site_icon("https://www.bank.example", client=c, resolve=PUBLIC) is None
+
+
+def test_slow_trickle_is_cut_off_by_the_overall_deadline():
+    """Each chunk arrives inside the per-read timeout, but the whole fetch has a deadline."""
+    now = [0.0]
+
+    def trickle():
+        for _ in range(10_000):
+            now[0] += 1.0  # one byte a second: never trips a per-read timeout
+            yield b"x"
+
+    pulled = []
+
+    def handler(request):
+        pulled.append(str(request.url))
+        return httpx.Response(200, content=trickle())
+
+    c = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False)
+    assert fetch_site_icon("https://www.bank.example", client=c, resolve=PUBLIC,
+                           clock=lambda: now[0]) is None
+    assert now[0] <= DEADLINE_SECONDS + 1
+    assert len(pulled) == 1  # out of time: the fallback icon URL is never tried
+
+
+def test_connects_only_to_the_checked_address(monkeypatch):
+    connected = []
+
+    def fake_connect(self, host, port, timeout=None, local_address=None, socket_options=None):
+        connected.append(host)
+        raise httpcore.ConnectError("stop here")
+
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", fake_connect)
+    fetch_site_icon("https://www.bank.example", resolve=PUBLIC)
+    assert connected and set(connected) == {"93.184.216.34"}  # the vetted IP, not a hostname
+
+
+def test_dns_rebinding_cannot_reach_a_private_address(monkeypatch):
+    """First lookup (the check) says public, the next one says private: no connection."""
+    answers = iter([["93.184.216.34"]] + [["10.0.0.5"]] * 20)
+    connected = []
+
+    def fake_connect(self, host, port, timeout=None, local_address=None, socket_options=None):
+        connected.append(host)
+        raise httpcore.ConnectError("stop here")
+
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", fake_connect)
+    assert fetch_site_icon("https://www.bank.example", resolve=lambda h: next(answers)) is None
+    assert connected == []
+
+
+def test_ignores_proxy_settings_from_the_environment(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://10.0.0.9:3128")
+    connected = []
+
+    def fake_connect(self, host, port, timeout=None, local_address=None, socket_options=None):
+        connected.append(host)
+        raise httpcore.ConnectError("stop here")
+
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", fake_connect)
+    fetch_site_icon("https://www.bank.example", resolve=PUBLIC)
+    assert "10.0.0.9" not in connected
