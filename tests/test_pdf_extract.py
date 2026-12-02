@@ -47,3 +47,22 @@ def test_garbage_returns_none():
 def test_hanging_extractor_is_killed():
     argv = [sys.executable, "-c", "import time; time.sleep(30)"]
     assert pdf_extract.extract_pdf_text(b"x", argv=argv, timeout=1) is None
+
+
+def test_child_text_is_capped():
+    argv = [sys.executable, "-I", "-m", "mintage.gmail.pdf_extract", "5", "6"]
+    assert pdf_extract.extract_pdf_text(tiny_pdf("abcdefghij", "second"), argv=argv) == "abcdef"
+
+
+def test_oversized_child_output_rejected():
+    code = "import sys; sys.stdout.write('{\"text\": \"' + 'a' * 5_000_000 + '\"}')"
+    argv = [sys.executable, "-c", code]
+    assert pdf_extract.extract_pdf_text(b"x", argv=argv) is None
+
+
+def test_child_does_not_inherit_secrets(monkeypatch):
+    monkeypatch.setenv("MINTAGE_SECRET_FOR_TEST", "hunter2")
+    code = "import os, json; print(json.dumps({'text': ','.join(os.environ)}))"
+    out = pdf_extract.extract_pdf_text(b"x", argv=[sys.executable, "-I", "-c", code])
+    assert out is not None
+    assert "MINTAGE_SECRET_FOR_TEST" not in out
