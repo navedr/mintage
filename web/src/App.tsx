@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { Toaster } from "@/components/ui/sonner";
 import { Layout } from "@/components/Layout";
 import { AccountsPage } from "@/pages/AccountsPage";
+import { EmailPage } from "@/pages/EmailPage";
 import { BanksPage } from "@/pages/BanksPage";
 import { CategoryPage } from "@/pages/CategoryPage";
 import { HistoryPage } from "@/pages/HistoryPage";
@@ -37,6 +38,7 @@ export function AppRoutes() {
           <Route index element={<Navigate replace to="/settings/banks" />} />
           <Route path="banks" element={<BanksPage />} />
           <Route path="accounts" element={<AccountsPage />} />
+          <Route path="email" element={<EmailPage />} />
           <Route path="history" element={<HistoryPage />} />
           <Route path="rules" element={<SettingsPage />} />
         </Route>

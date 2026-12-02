@@ -1,5 +1,5 @@
 import type {
-  Alerts, CategoryDetail, Dashboard, Investments, LinkTokenRequest, Merchant, NetWorth,
+  Alerts, CategoryDetail, Dashboard, EmailAccounts, Investments, LinkTokenRequest, Merchant, NetWorth,
   NetWorthRange, Overview, Recurring, SettingsPayload, SettingsUpdate, Spending, TxnPage,
 } from "./types";
 
@@ -92,6 +92,11 @@ export const api = {
   saveSettings: (update: SettingsUpdate) =>
     mutate<SettingsPayload>("/admin/api/settings", "PUT", update),
   resetSettings: () => mutate<SettingsPayload>("/admin/api/settings/reset", "POST"),
+  emailAccounts: () => request<EmailAccounts>("/admin/api/email"),
+  connectEmail: () => mutate<{ url: string }>("/admin/api/email/connect", "POST"),
+  setEmailHidden: (id: number, hidden: boolean) =>
+    mutate<{ ok: true }>(`/admin/api/email/${id}/hidden`, "POST", { hidden }),
+  removeEmail: (id: number) => mutate<{ ok: true }>(`/admin/api/email/${id}/remove`, "POST"),
   logout: () => mutate<{ ok: true }>("/admin/api/logout", "POST"),
 };
 
@@ -107,6 +112,8 @@ export const ERROR_TEXT: Record<string, string> = {
   bad_mode: "Mintage sent Plaid an unexpected request. Reload the page and try again.",
   bad_hidden: "Mintage sent an unexpected request. Reload the page and try again.",
   unknown_merchant: "There are no transactions from that merchant.",
+  unknown_email_account: "That Gmail account is no longer connected. Reload the page to see the current list.",
+  too_many_pending: "Too many Gmail sign-ins were started. Wait ten minutes and try again.",
   missing_public_token: "Plaid didn't return a bank connection. Try linking the bank again.",
 };
 

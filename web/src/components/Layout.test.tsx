@@ -26,6 +26,7 @@ const MAIN = [
 ];
 const SETTINGS = [
   ["Banks", "/settings/banks"], ["Accounts", "/settings/accounts"],
+  ["Email", "/settings/email"],
   ["Sync history", "/settings/history"], ["Spending rules", "/settings/rules"],
 ];
 

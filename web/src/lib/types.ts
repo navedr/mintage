@@ -308,3 +308,13 @@ export interface Investments {
   months: ({ month: string } & InvestmentFigures)[];
   totals: InvestmentFigures;
 }
+
+export type EmailAccount = {
+  id: number;
+  address: string;
+  status: "ok" | "needs_reconnect";
+  error_code: string | null;
+  hidden: boolean;
+  created_at: string;
+};
+export type EmailAccounts = { enabled: boolean; accounts: EmailAccount[] };
