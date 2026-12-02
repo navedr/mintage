@@ -293,3 +293,55 @@ def test_unreadable_pdf(engine, cipher, google, ids):
     svc = EmailService(engine, google, cipher, pdf_extractor=lambda data: None)
     out = svc.read_attachment(id=f"{ids['a']}:m", attachment_id="1")
     assert out["text"] is None and "could not extract" in out["reason"]
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+def test_trailing_ghost_terminates_without_repeats(svc, google, limit):
+    real = google.list_messages
+
+    ghost = {"id": "ghost", "threadId": "ghost"}
+
+    def trailing(token, *, max_results, page_token=None, **kw):
+        # A deleted message trails the last live one: on the same page when there is room,
+        # otherwise as a page of its own.
+        if page_token == "END":
+            return {"messages": [ghost]}
+        out = real(token, max_results=max_results, page_token=page_token, **kw)
+        if "nextPageToken" not in out:
+            if len(out["messages"]) < max_results:
+                out["messages"] = [*out["messages"], ghost]
+            else:
+                out["nextPageToken"] = "END"
+        return out
+
+    google.list_messages = trailing
+    seen, cursor = [], None
+    for _ in range(20):
+        out = svc.search(query="invoice", limit=limit, cursor=cursor)
+        seen += short(out)
+        cursor = out["next_cursor"]
+        if cursor is None:
+            break
+    assert cursor is None
+    assert sorted(seen) == ["a1", "a2", "a3", "b1", "b2"] and len(seen) == 5
+
+
+def test_all_ghost_page_terminates(svc, google):
+    real = google.list_messages
+    calls = {"n": 0}
+
+    def ghosts_then_real(token, *, max_results, **kw):
+        if kw.get("page_token") is None and calls["n"] < 2:
+            calls["n"] += 1  # first page of each account is all deleted messages
+            return {"messages": [{"id": "g1", "threadId": "g1"}, {"id": "g2", "threadId": "g2"}]}
+        return real(token, max_results=max_results, **kw)
+
+    google.list_messages = ghosts_then_real
+    seen, cursor = [], None
+    for _ in range(20):
+        out = svc.search(query="invoice", limit=5, cursor=cursor)
+        seen += short(out)
+        cursor = out["next_cursor"]
+        if cursor is None:
+            break
+    assert cursor is None and seen == []

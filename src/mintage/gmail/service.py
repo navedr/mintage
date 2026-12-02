@@ -283,8 +283,9 @@ class EmailService:
                 fetched = list(pool.map(meta, wanted))
             # (position in this page's refs, message); deleted messages leave gaps
             metas = [(i, m) for i, m in enumerate(fetched) if m is not None]
-            return {"metas": metas, "on_page": len(refs), "next": listing.get("nextPageToken"),
-                    "page_token": page_token, "skip": skip, "size": size}
+            return {"metas": metas, "fetched": len(wanted), "on_page": len(refs),
+                    "next": listing.get("nextPageToken"), "page_token": page_token,
+                    "skip": skip, "size": size}
 
         reconnect: set[int] = set()
         results, failed = self._each(active, fetch, reconnect) if active else ({}, [])
@@ -293,10 +294,18 @@ class EmailService:
                         key=lambda t: int(t[1].get("internalDate", 0) or 0),
                         reverse=True)[:limit]
         merged = [(a, m) for a, m, _ in ranked]
-        # refs consumed per account: up to and including its last message shown
-        used: dict[int, int] = {}
+        # Refs consumed per account: all it fetched, unless the merge cut some of its messages
+        # off, in which case up to and including its last message shown.
+        shown: dict[int, list[int]] = {}
         for a, _, i in ranked:
-            used[a.id] = max(used.get(a.id, 0), i + 1)
+            shown.setdefault(a.id, []).append(i)
+        used: dict[int, int] = {}
+        for acct in active:
+            r = results.get(acct.id)
+            if r is not None:
+                idx = shown.get(acct.id, [])
+                used[acct.id] = (r["fetched"] if len(idx) == len(r["metas"])
+                                 else max(idx, default=-1) + 1)
         new_state: dict[str, list] = {}
         for acct in active:
             r = results.get(acct.id)
