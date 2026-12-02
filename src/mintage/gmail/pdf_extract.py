@@ -24,7 +24,8 @@ def extract_pdf_text(data: bytes, *, argv: list[str] | None = None,
     """The PDF's text (first MAX_PAGES pages), or None if it can't be read in time."""
     argv = argv or [sys.executable, "-I", "-m", "mintage.gmail.pdf_extract", str(MAX_PAGES)]
     try:
-        proc = subprocess.run(argv, input=data, capture_output=True, timeout=timeout,  # noqa: S603
+        proc = subprocess.run(argv, input=data, stdout=subprocess.PIPE,  # noqa: S603
+                              stderr=subprocess.DEVNULL, timeout=timeout,
                               check=False,
                               env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
     except (subprocess.TimeoutExpired, OSError):

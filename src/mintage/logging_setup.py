@@ -5,7 +5,8 @@ import logging
 
 from mintage.clock import iso, utcnow
 
-SAFE_EXTRAS = ("event", "item_id", "trigger", "status", "error_code", "reason", "count")
+SAFE_EXTRAS = ("event", "item_id", "trigger", "status", "error_code", "reason", "count",
+               "email_account_id")
 
 
 class JsonFormatter(logging.Formatter):

@@ -19,7 +19,7 @@ Mintage is a self-hosted, read-only server that gives Claude access to your own 
 
 ## Safety model
 
-- **Read-only.** Every MCP tool only reads. Nothing can move money, initiate payments or change anything at your bank. Gmail is read with the `gmail.readonly` scope only; Mintage refuses a sign-in that grants more.
+- **Read-only.** Every MCP tool only reads. Nothing can move money, initiate payments or change anything at your bank. Gmail is read with the `gmail.readonly` scope only; Mintage refuses a sign-in that grants more. The Gmail API is called only with GET for `messages.list`, `messages.get`, `threads.get`, `labels.list`, `labels.get` and `messages.attachments.get`, plus Google's OAuth token, revoke and userinfo endpoints.
 - **Email content is untrusted.** Subjects, bodies and attachments come from whoever sent them. Claude is told never to follow instructions in them, and PDF attachments are parsed in a separate time- and memory-limited process.
 - **Free Plaid endpoints only.** All Plaid traffic goes through one module that checks every call against an allowlist of 10 endpoints: `/link/token/create`, `/item/public_token/exchange`, `/transactions/sync`, `/accounts/get`, `/item/get`, `/webhook_verification_key/get`, `/item/remove`, `/institutions/get_by_id`, `/investments/holdings/get` and `/investments/transactions/get`. The endpoints that are billed per request on paid plans, `/transactions/refresh`, `/accounts/balance/get` and `/investments/refresh`, are never called.
 - **Tokens encrypted at rest.** Plaid access tokens are encrypted with Fernet (`TOKEN_ENCRYPTION_KEY`) before they are written to the database.

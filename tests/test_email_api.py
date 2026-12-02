@@ -143,3 +143,14 @@ def test_pending_connects_are_capped(ctx):
         connect(client, session)
     r = client.post("/admin/api/email/connect", headers=h(session))
     assert r.status_code == 429 and r.json() == {"error": "too_many_pending"}
+
+
+def test_remove_survives_unreadable_token(ctx, google, engine):
+    client, _, session = ctx
+    with engine.begin() as c:
+        aid = email_repo.upsert_account(c, address="a@example.com",
+                                        refresh_token_enc="garbage", now="x")
+    assert client.post(f"/admin/api/email/{aid}/remove", headers=h(session)).json() == {
+        "ok": True}
+    assert google.revoked_tokens == []
+    assert client.get("/admin/api/email").json()["accounts"] == []

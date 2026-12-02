@@ -10,6 +10,7 @@ import secrets
 import threading
 import time
 
+from cryptography.fernet import InvalidToken
 from fastmcp import FastMCP
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -157,11 +158,18 @@ def register_email_api(mcp: FastMCP, deps: AdminDeps) -> None:
         if row is None:
             return json_error(404, "unknown_email_account")
         if row["refresh_token_enc"]:
-            revoked = await run_in_threadpool(deps.google.revoke,
-                                              deps.cipher.decrypt(row["refresh_token_enc"]))
-            if not revoked:
-                log.warning("gmail revoke failed", extra={"event": "gmail_remove",
-                                                          "email_account_id": account_id})
+            try:
+                token = deps.cipher.decrypt(row["refresh_token_enc"])
+            except InvalidToken:
+                token = None
+                log.warning("gmail token unreadable", extra={
+                    "event": "gmail_remove", "email_account_id": account_id,
+                    "error_code": "token_unreadable"})
+            if token is not None:
+                revoked = await run_in_threadpool(deps.google.revoke, token)
+                if not revoked:
+                    log.warning("gmail revoke failed", extra={"event": "gmail_remove",
+                                                              "email_account_id": account_id})
         with deps.engine.begin() as conn:
             email_repo.mark_removed(conn, account_id, iso(deps.clock()))
         log.info("gmail removed", extra={"event": "gmail_remove", "email_account_id": account_id})
