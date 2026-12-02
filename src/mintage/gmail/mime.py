@@ -69,6 +69,8 @@ class _TextExtractor(HTMLParser):
                        "section", "article", "header", "footer", "h1", "h2", "h3", "h4", "h5",
                        "h6"})
 
+    CELL = frozenset({"td", "th"})
+
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.out: list[str] = []
@@ -78,6 +80,8 @@ class _TextExtractor(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag in self.SKIP:
             self._skip += 1
+        elif tag in self.CELL:
+            self.out.append(" ")
         elif tag in self.BLOCK:
             self.out.append("\n")
         elif tag == "a":
@@ -87,6 +91,8 @@ class _TextExtractor(HTMLParser):
     def handle_endtag(self, tag):
         if tag in self.SKIP:
             self._skip = max(0, self._skip - 1)
+        elif tag in self.CELL:
+            self.out.append(" ")
         elif tag in self.BLOCK:
             self.out.append("\n")
         elif tag == "a" and self._href:
@@ -111,9 +117,9 @@ def _body_parts(payload: dict, mime_type: str) -> list[dict]:
 
 
 def body_text(payload: dict) -> str:
-    plain = _body_parts(payload, "text/plain")
+    plain = "\n\n".join(_text(p) for p in _body_parts(payload, "text/plain")).strip()
     if plain:
-        return "\n\n".join(_text(p) for p in plain).strip()
+        return plain
     html = _body_parts(payload, "text/html")
     if html:
         return "\n\n".join(html_to_text(_text(p)) for p in html).strip()

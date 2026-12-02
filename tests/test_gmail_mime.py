@@ -72,3 +72,15 @@ def test_attachment_text_parts_are_not_body():
 def test_b64url_round_trip_without_padding():
     assert mime.b64url_decode(mime.b64url(b"ab")) == b"ab"
     assert "=" not in mime.b64url(b"ab")
+
+
+def test_html_table_cells_are_separated():
+    html = "<table><tr><td>Amount</td><td>$12.00</td></tr></table>"
+    assert mime.html_to_text(html) == "Amount $12.00"
+
+
+def test_blank_plain_part_falls_back_to_html():
+    payload = part("multipart/alternative", part_id="", parts=[
+        part("text/plain", "  \n", part_id="0"),
+        part("text/html", "<p>real body</p>", part_id="1")])
+    assert mime.body_text(payload) == "real body"
