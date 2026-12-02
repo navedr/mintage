@@ -51,6 +51,16 @@ class Settings:
     database_url: str
     backup_time_utc: time | None = time(9, 45)  # daily consistent DB copy; None disables
     backup_keep: int = 7
+    google_client_id: str = ""
+    google_client_secret: str = ""
+
+    @property
+    def email_enabled(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret)
+
+    @property
+    def google_redirect_uri(self) -> str:
+        return f"{self.base_url}/admin/google/callback"
 
     @property
     def webhook_url(self) -> str:
@@ -137,6 +147,11 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         except ValueError:
             raise ConfigError("BACKUP_TIME_UTC must be HH:MM (24-hour, UTC) or empty") from None
 
+    google_id = env.get("GOOGLE_CLIENT_ID", "").strip()
+    google_secret = env.get("GOOGLE_CLIENT_SECRET", "").strip()
+    if bool(google_id) != bool(google_secret):
+        raise ConfigError("Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither")
+
     return Settings(
         base_url=base_url,
         plaid_client_id=env["PLAID_CLIENT_ID"].strip(),
@@ -154,4 +169,6 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         database_url=database_url,
         backup_time_utc=backup_at,
         backup_keep=_int(env, "BACKUP_KEEP", 7, minimum=1),
+        google_client_id=google_id,
+        google_client_secret=google_secret,
     )

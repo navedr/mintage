@@ -78,3 +78,20 @@ def test_database_url_rejects_other_schemes(env, url):
     env["DATABASE_URL"] = url
     with pytest.raises(ConfigError):
         load_settings(env)
+
+
+def test_google_settings_are_optional(env):
+    s = load_settings(env)
+    assert s.email_enabled is False and s.google_client_id == ""
+
+
+def test_google_settings_enable_email(env):
+    s = load_settings({**env, "GOOGLE_CLIENT_ID": "gid", "GOOGLE_CLIENT_SECRET": "gsecret"})
+    assert s.email_enabled is True
+    assert s.google_redirect_uri == "https://testserver/admin/google/callback"
+
+
+@pytest.mark.parametrize("key", ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"])
+def test_google_settings_need_both(env, key):
+    with pytest.raises(ConfigError, match="GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET"):
+        load_settings({**env, key: "x"})

@@ -36,6 +36,18 @@ items = Table(
     Column("inv_synced_through", String(10)),
 )
 
+email_accounts = Table(
+    "email_accounts", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("address", String, nullable=False),
+    Column("refresh_token_enc", Text),  # NULL once removed
+    Column("status", String, nullable=False, default="ok"),  # ok | needs_reconnect
+    Column("error_code", String),
+    Column("hidden", Boolean, nullable=False, default=False),
+    Column("created_at", String, nullable=False),
+    Column("removed_at", String),
+)
+
 accounts = Table(
     "accounts", metadata,
     Column("plaid_account_id", String, primary_key=True),
