@@ -16,6 +16,7 @@ dependencies = [
   "cryptography>=44",
   "PyJWT[crypto]>=2.10",
   "httpx>=0.28",
+  "pypdf>=7,<8",
   "uvicorn>=0.30",
 ]
 
