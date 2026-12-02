@@ -27,7 +27,7 @@ async def test_tools_are_registered_read_only_with_untrusted_note(mcp):
         tools = {t.name: t for t in await client.list_tools()}
     assert set(tools) == NAMES
     for t in tools.values():
-        assert t.annotations.readOnlyHint is True and t.annotations.destructiveHint is False
+        assert t.annotations.read_only_hint is True and t.annotations.destructive_hint is False
         assert "untrusted" in t.description
 
 

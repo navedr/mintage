@@ -191,3 +191,22 @@ def test_register_is_rate_limited(client, monkeypatch):
     monkeypatch.setattr(mcp_auth, "MAX_REGISTRATIONS_PER_HOUR", 2)
     assert [client.post("/register", json=REG).status_code for _ in range(3)] == [201, 201, 429]
     assert client.get("/healthz").status_code == 200  # nothing else is affected
+
+
+def test_email_routes_only_when_configured(env, dist):
+    from mintage.config import load_settings
+    from tests.gmail_fakes import FakeGoogle
+
+    off = create_app(load_settings(env), gateway=FakeGateway(), github=FakeGitHub(),
+                     executor=InlineExecutor(), web_dist=dist)
+    with TestClient(off, base_url="https://testserver") as c:
+        r = c.get("/admin/google/callback", follow_redirects=False)
+        assert r.status_code == 200 and 'id="root"' in r.text  # just the SPA catch-all
+
+    on = create_app(load_settings({**env, "GOOGLE_CLIENT_ID": "g", "GOOGLE_CLIENT_SECRET": "s"}),
+                    gateway=FakeGateway(), github=FakeGitHub(), google=FakeGoogle(),
+                    executor=InlineExecutor(), web_dist=dist)
+    with TestClient(on, base_url="https://testserver") as c:
+        r = c.get("/admin/google/callback", follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/admin/login"
+

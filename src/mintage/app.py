@@ -19,6 +19,7 @@ from starlette.responses import JSONResponse, RedirectResponse
 from mintage.admin.api import register_admin_api
 from mintage.admin.auth_routes import register_auth_routes
 from mintage.admin.deps import AdminDeps
+from mintage.admin.email_api import register_email_api
 from mintage.admin.github import HttpGitHubOAuth
 from mintage.admin.insights_api import register_insights_api
 from mintage.admin.sessions import SessionStore
@@ -150,6 +151,7 @@ def create_app(settings: Settings, *, gateway=None, github=None, google=None, ex
     register_admin_api(mcp, deps)
     register_settings_api(mcp, deps)
     register_insights_api(mcp, deps)
+    register_email_api(mcp, deps)
     register_webhook_route(mcp, verifier=WebhookVerifier(gateway), engine=engine, sync=sync,
                            executor=executor)
 
