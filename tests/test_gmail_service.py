@@ -73,10 +73,112 @@ def test_cursor_must_match_the_search(svc):
         svc.search(query="other", limit=1, cursor=cursor)
     with pytest.raises(EmailInputError, match="cursor"):
         svc.search(query="invoice", cursor="not-base64!")
+    for bad_shape in ({"999": "x"}, {"999": [None, 5, 1]}, {"999": [None, 0, 99]}, []):
+        forged = base64.urlsafe_b64encode(json.dumps(
+            {"q": "invoice", "a": None, "s": bad_shape}).encode()).decode()
+        with pytest.raises(EmailInputError, match="cursor"):
+            svc.search(query="invoice", cursor=forged)
+
+
+def test_cursor_for_unknown_account_is_exhausted(svc):
     forged = base64.urlsafe_b64encode(json.dumps(
         {"q": "invoice", "a": None, "s": {"999": [None, 0, 1]}}).encode()).decode()
+    out = svc.search(query="invoice", cursor=forged)
+    assert out["messages"] == [] and out["next_cursor"] is None
+
+
+def test_non_string_and_oversized_cursors_are_rejected(svc):
+    for bad in (123, ["x"], "A" * 4097):
+        with pytest.raises(EmailInputError, match="cursor"):
+            svc.search(query="invoice", cursor=bad)
+    deep = base64.urlsafe_b64encode(("[" * 100_000).encode()).decode()
+    assert len(deep) > 4096
     with pytest.raises(EmailInputError, match="cursor"):
-        svc.search(query="invoice", cursor=forged)
+        svc.search(query="invoice", cursor=deep)
+    nested = base64.urlsafe_b64encode(("[" * 1500 + "]" * 1500).encode()).decode()
+    assert len(nested) <= 4096
+    with pytest.raises(EmailInputError, match="cursor"):
+        svc.search(query="invoice", cursor=nested)
+
+
+def test_account_that_breaks_mid_pagination_drops_out(engine, cipher, google, ids):
+    now = [0.0]
+    svc = EmailService(engine, google, cipher, clock=lambda: now[0])
+    first = svc.search(query="invoice", limit=2)
+    assert short(first) == ["a3", "b2"]
+    google.revoked.add("rt-b")
+    now[0] += 10_000  # cached access tokens expire, so b must refresh and fails
+    second = svc.search(query="invoice", limit=2, cursor=first["next_cursor"])
+    assert short(second) == ["a2"]
+    assert "b@example.com needs reconnecting" in second["warning"]
+    last = svc.search(query="invoice", limit=2, cursor=second["next_cursor"])
+    assert short(last) == ["a1"] and last["next_cursor"] is None
+    # a cursor minted before b was marked broken still works afterwards
+    again = svc.search(query="invoice", limit=2, cursor=first["next_cursor"])
+    assert short(again) == ["a2"]
+    assert "b@example.com needs reconnecting" in again["warning"]
+
+
+def test_unreadable_stored_token_follows_reconnect_path(engine, cipher, google, ids):
+    with engine.begin() as c:
+        email_repo.upsert_account(c, address="c@example.com", refresh_token_enc="garbage", now=NOW)
+    svc = EmailService(engine, google, cipher)
+    out = svc.search(query="invoice")
+    assert short(out) == ["a3", "b2", "a2", "b1", "a1"]
+    assert "c@example.com needs reconnecting" in out["warning"]
+    with engine.connect() as c:
+        row = [r for r in email_repo.visible_accounts(c) if r["address"] == "c@example.com"][0]
+    assert row["status"] == "needs_reconnect" and row["error_code"] == "token_unreadable"
+
+
+def test_message_deleted_between_list_and_get_is_skipped(svc, google, ids):
+    real = google.list_messages
+
+    def with_ghost(token, *, max_results, **kw):
+        # a page holds max_results refs, one of which was deleted since
+        out = real(token, max_results=max_results - 1, **kw)
+        out["messages"] = [{"id": "ghost", "threadId": "ghost"}, *out["messages"]]
+        return out
+
+    google.list_messages = with_ghost
+    out = svc.search(query="invoice", limit=5)
+    assert short(out) == ["a3", "b2", "a2", "b1", "a1"]
+    assert out["warning"] is None
+
+
+def test_ghost_message_does_not_cause_repeats_across_pages(svc, google):
+    real = google.list_messages
+
+    def with_ghost(token, *, max_results, **kw):
+        # a page holds max_results refs, one of which was deleted since
+        out = real(token, max_results=max_results - 1, **kw)
+        out["messages"] = [{"id": "ghost", "threadId": "ghost"}, *out["messages"]]
+        return out
+
+    google.list_messages = with_ghost
+    seen, cursor = [], None
+    for _ in range(10):
+        out = svc.search(query="invoice", limit=2, cursor=cursor)
+        seen += short(out)
+        cursor = out["next_cursor"]
+        if cursor is None:
+            break
+    assert sorted(seen) == ["a1", "a2", "a3", "b1", "b2"] and len(seen) == 5
+
+
+def test_label_deleted_since_listing_is_skipped(svc, google):
+    real = google.get_label
+    from mintage.gmail.gateway import GoogleError
+
+    def get_label(token, label_id):
+        if label_id == "Label_1":
+            raise GoogleError("not_found", 404)
+        return real(token, label_id)
+
+    google.get_label = get_label
+    out = svc.list_labels()
+    assert [lb["name"] for lb in out["accounts"][0]["labels"]] == ["INBOX"]
+    assert out["warning"] is None
 
 
 def test_account_filter_and_hidden_accounts(svc, engine, ids):

@@ -14,12 +14,12 @@ import logging
 import re
 import threading
 import time
-from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from cryptography.fernet import InvalidToken
 from sqlalchemy import Engine
 
 from mintage.clock import iso
@@ -39,6 +39,7 @@ TOKEN_MARGIN_SECONDS = 60
 WORKERS = 8
 RECONNECT = "Reconnect it in Mintage admin → Settings → Email (/admin/settings/email)."
 NO_ACCOUNTS = "No Gmail accounts are connected. Connect one at /admin/settings/email."
+CURSOR_MAX = 4096
 ID_RE = re.compile(r"^(\d{1,9}):([A-Za-z0-9_-]{1,64})$")
 PART_RE = re.compile(r"^[0-9][0-9.]{0,31}$")
 
@@ -122,7 +123,11 @@ class EmailService:
             cached = self._tokens.get(acct.id)
         if cached and not force and cached[1] > now + TOKEN_MARGIN_SECONDS:
             return cached[0]
-        token, ttl = self._gw.refresh(self._cipher.decrypt(acct.refresh_token_enc))
+        try:
+            refresh_token = self._cipher.decrypt(acct.refresh_token_enc)
+        except InvalidToken:
+            raise NeedsReconnect("token_unreadable") from None
+        token, ttl = self._gw.refresh(refresh_token)
         with self._lock:
             self._tokens[acct.id] = (token, now + ttl)
         return token
@@ -157,8 +162,12 @@ class EmailService:
             raise EmailUnavailable(f"Gmail didn't answer for {acct.address} ({exc.code})."
                                    " Try again shortly.") from None
 
-    def _each(self, accounts: list[Account], fn) -> tuple[dict[int, object], list[str]]:
-        """fn(account) for every account in parallel; failures become warnings."""
+    def _each(self, accounts: list[Account], fn,
+              reconnect: set[int] | None = None) -> tuple[dict[int, object], list[str]]:
+        """fn(account) for every account in parallel; failures become warnings.
+
+        Ids of accounts that need reconnecting are added to `reconnect` when given.
+        """
         results: dict[int, object] = {}
         warnings: list[str] = []
         if not accounts:
@@ -170,6 +179,8 @@ class EmailService:
                     results[acct.id] = fut.result()
                 except NeedsReconnect as exc:
                     self._mark_reconnect(acct, exc.code)
+                    if reconnect is not None:
+                        reconnect.add(acct.id)
                     warnings.append(_reconnect_text(acct.address))
                 except GoogleError as exc:
                     log.warning("gmail call failed", extra={
@@ -217,14 +228,16 @@ class EmailService:
                        usable: set[str]) -> dict[str, list]:
         bad = EmailInputError("cursor doesn't belong to this search (or an account changed);"
                               " search again without it.")
+        if not isinstance(cursor, str) or len(cursor) > CURSOR_MAX:
+            raise bad
         try:
             data = json.loads(base64.urlsafe_b64decode(cursor.encode()))
-        except (ValueError, binascii.Error, UnicodeDecodeError):
+        except (ValueError, binascii.Error, UnicodeDecodeError, RecursionError):
             raise bad from None
         if not isinstance(data, dict) or data.get("q") != query or data.get("a") != account:
             raise bad
         state = data.get("s")
-        if not isinstance(state, dict) or not set(state) <= usable:
+        if not isinstance(state, dict):
             raise bad
         for value in state.values():
             if (not isinstance(value, list) or len(value) != 3
@@ -232,7 +245,8 @@ class EmailService:
                     or not isinstance(value[1], int) or not isinstance(value[2], int)
                     or not 0 <= value[1] < value[2] <= SEARCH_MAX):
                 raise bad
-        return state
+        # Accounts that are no longer usable (reconnect needed, hidden, removed) just drop out.
+        return {k: v for k, v in state.items() if k in usable}
 
     # ---- operations -------------------------------------------------------------
 
@@ -256,26 +270,41 @@ class EmailService:
                                  page_token=page_token)
             refs = listing.get("messages", []) or []
             wanted = refs[skip:skip + limit]
+
+            def meta(ref: dict) -> dict | None:
+                try:
+                    return self._call(acct, self._gw.get_message, ref["id"], fmt="metadata")
+                except GoogleError as exc:
+                    if exc.code == "not_found":  # deleted between list and get
+                        return None
+                    raise
+
             with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-                metas = list(pool.map(
-                    lambda r: self._call(acct, self._gw.get_message, r["id"], fmt="metadata"),
-                    wanted))
+                fetched = list(pool.map(meta, wanted))
+            # (position in this page's refs, message); deleted messages leave gaps
+            metas = [(i, m) for i, m in enumerate(fetched) if m is not None]
             return {"metas": metas, "on_page": len(refs), "next": listing.get("nextPageToken"),
                     "page_token": page_token, "skip": skip, "size": size}
 
-        results, failed = self._each(active, fetch) if active else ({}, [])
-        merged = sorted(((a, m) for a in active if a.id in results
-                         for m in results[a.id]["metas"]),
-                        key=lambda am: int(am[1].get("internalDate", 0) or 0),
+        reconnect: set[int] = set()
+        results, failed = self._each(active, fetch, reconnect) if active else ({}, [])
+        ranked = sorted(((a, m, i) for a in active if a.id in results
+                         for i, m in results[a.id]["metas"]),
+                        key=lambda t: int(t[1].get("internalDate", 0) or 0),
                         reverse=True)[:limit]
-        taken = Counter(a.id for a, _ in merged)
+        merged = [(a, m) for a, m, _ in ranked]
+        # refs consumed per account: up to and including its last message shown
+        used: dict[int, int] = {}
+        for a, _, i in ranked:
+            used[a.id] = max(used.get(a.id, 0), i + 1)
         new_state: dict[str, list] = {}
         for acct in active:
             r = results.get(acct.id)
-            if r is None:  # failed this time: keep its place
-                new_state[str(acct.id)] = state[str(acct.id)]
+            if r is None:  # failed this time: keep its place, unless it needs reconnecting
+                if acct.id not in reconnect:
+                    new_state[str(acct.id)] = state[str(acct.id)]
                 continue
-            consumed = r["skip"] + taken[acct.id]
+            consumed = r["skip"] + used.get(acct.id, 0)
             if consumed < r["on_page"]:
                 new_state[str(acct.id)] = [r["page_token"], consumed, r["size"]]
             elif r["next"]:
@@ -311,13 +340,20 @@ class EmailService:
             return {"accounts": [], "warning": NO_ACCOUNTS}
 
         def labels(acct: Account) -> list[dict]:
+            def label(lb: dict) -> dict | None:
+                try:
+                    return self._call(acct, self._gw.get_label, lb["id"])
+                except GoogleError as exc:
+                    if exc.code == "not_found":  # deleted since the listing
+                        return None
+                    raise
+
             listing = (self._call(acct, self._gw.list_labels).get("labels", []) or [])[:LABELS_MAX]
             with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-                details = list(pool.map(
-                    lambda lb: self._call(acct, self._gw.get_label, lb["id"]), listing))
+                details = list(pool.map(label, listing))
             return [{"name": d.get("name"), "type": d.get("type"),
                      "unread": d.get("messagesUnread"), "total": d.get("messagesTotal")}
-                    for d in details]
+                    for d in details if d is not None]
 
         results, failed = self._each(accounts, labels) if accounts else ({}, [])
         return {"accounts": [{"account": a.address, "labels": results[a.id]}
