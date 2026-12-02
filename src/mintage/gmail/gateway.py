@@ -6,6 +6,7 @@ modify or delete mail. Do not add write operations.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 from urllib.parse import quote, urlencode
@@ -31,6 +32,8 @@ METADATA_HEADERS = ("From", "To", "Cc", "Subject", "Date")
 TIMEOUT = httpx.Timeout(20.0, connect=5.0)
 RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
 RETRY_DELAY_SECONDS = 1.0
+NO_RETRY_OPERATIONS = frozenset({"token_exchange"})  # the authorization code is single-use
+_ERROR_CODE = re.compile(r"^[a-z_]{1,40}$")
 
 
 class GoogleError(Exception):
@@ -46,6 +49,14 @@ class NeedsReconnect(GoogleError):
 
 class Unauthorized(GoogleError):
     """The access token was rejected; refresh it and try once more."""
+
+
+def _error_code(data: dict, status: int) -> str:
+    """Accept Google's error value only if it looks like an OAuth error code."""
+    err = data.get("error")
+    if isinstance(err, str) and _ERROR_CODE.fullmatch(err):
+        return err
+    return f"http_{status}"
 
 
 def _json(resp: httpx.Response) -> dict:
@@ -88,8 +99,7 @@ class GoogleGateway:
         data = _json(resp)
         if resp.status_code != 200 or not data.get("access_token") or not data.get(
                 "refresh_token"):
-            raise GoogleError(str(data.get("error") or f"http_{resp.status_code}"),
-                              resp.status_code)
+            raise GoogleError(_error_code(data, resp.status_code), resp.status_code)
         return data
 
     def refresh(self, refresh_token: str) -> tuple[str, float]:
@@ -100,8 +110,7 @@ class GoogleGateway:
         if resp.status_code == 400 and data.get("error") == "invalid_grant":
             raise NeedsReconnect("invalid_grant", 400)
         if resp.status_code != 200 or not data.get("access_token"):
-            raise GoogleError(str(data.get("error") or f"http_{resp.status_code}"),
-                              resp.status_code)
+            raise GoogleError(_error_code(data, resp.status_code), resp.status_code)
         return str(data["access_token"]), float(data.get("expires_in", 3600))
 
     def revoke(self, token: str) -> bool:
@@ -172,7 +181,7 @@ class GoogleGateway:
         if op not in ALLOWED_OPERATIONS:
             raise GoogleError("operation_not_allowed")
         resp = self._attempt(method, url, **kwargs)
-        if resp is None or resp.status_code in RETRY_STATUS:
+        if op not in NO_RETRY_OPERATIONS and (resp is None or resp.status_code in RETRY_STATUS):
             self._sleep(RETRY_DELAY_SECONDS)
             resp = self._attempt(method, url, **kwargs)
         if resp is None:

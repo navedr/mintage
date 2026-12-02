@@ -118,3 +118,24 @@ def test_userinfo_requires_verified_email():
     assert g.userinfo_email("at") == "me@example.com"
     with pytest.raises(gw.GoogleError):
         g.userinfo_email("at")
+
+
+def test_code_exchange_is_never_retried():
+    g, google, sleeps = make({("POST", "/token"): [(503, {}), (200, {
+        "access_token": "at", "refresh_token": "rt"})]})
+    with pytest.raises(gw.GoogleError) as exc:
+        g.exchange_code(code="c", code_verifier="v", redirect_uri="https://x/cb")
+    assert exc.value.code == "http_503" and len(google.requests) == 1 and sleeps == []
+
+
+def test_error_codes_from_google_are_sanitised():
+    g, _, _ = make({("POST", "/token"): [
+        (400, {"error": {"x": 1}}), (400, {"error": "x" * 41}), (400, {"error": "Bad\nline"}),
+        (400, {"error": "invalid_request"})]})
+    for _ in range(3):
+        with pytest.raises(gw.GoogleError) as exc:
+            g.refresh("rt")
+        assert exc.value.code == "http_400"
+    with pytest.raises(gw.GoogleError) as exc:
+        g.refresh("rt")
+    assert exc.value.code == "invalid_request"
