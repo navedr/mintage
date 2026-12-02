@@ -52,8 +52,8 @@ existing databases at startup, so no migration is needed.
 
 ### Connecting accounts (admin app)
 
-- New tab **Settings → Email** (`/admin/settings/email`), next to Banks. Visible only when
-  email is configured.
+- New tab **Settings → Email** (`/admin/settings/email`), next to Banks. The tab is always listed; when email is off it
+  explains how to enable it.
 - **Connect Gmail**: the admin API returns a Google authorization URL with
   `access_type=offline`, `prompt=consent`, `include_granted_scopes=false`, the scopes above,
   and a `state` that is random, single-use, bound to the admin session, and expires in
@@ -62,7 +62,8 @@ existing databases at startup, so no migration is needed.
   code; checks the granted scopes contain `gmail.readonly` and nothing broader
   (`gmail.modify`, `gmail.send`, `mail.google.com`, and so on) — otherwise revokes and
   refuses; reads the address; inserts or, for an existing address, replaces the refresh token
-  and sets status `ok` (this is also **Reconnect**). Redirects back to the Email tab with a
+  and sets status `ok` (this is also **Reconnect**; it does not revoke the old token, because revoking one token
+  revokes the whole grant). Redirects back to the Email tab with a
   result flag.
 - Per account: **Hide from Claude** toggle, **Reconnect**, **Remove** (revokes the refresh
   token at Google, then sets `removed_at` and clears the token). All admin mutations use the
@@ -85,7 +86,7 @@ IDs returned to Claude are `"<email_account_id>:<gmail_id>"`.
 
 | Tool | Parameters | Returns |
 | --- | --- | --- |
-| `search_email` | `query` (Gmail search syntax), `account` (address, optional), `limit` (default 20, max 50), `cursor` | Messages newest first across accounts: `id`, `account`, `from`, `to`, `subject`, `date`, `snippet`, `labels`, `attachments` (name, type, size). `next_cursor` when more exist. |
+| `search_email` | `query` (Gmail search syntax), `account` (address, optional), `limit` (default 20, max 50), `cursor` | Messages newest first across accounts: `id`, `account`, `from`, `to`, `subject`, `date`, `snippet`, `labels` (no attachment list: use `has:attachment` and read_email). `next_cursor` when more exist. |
 | `read_email` | `id`, `offset` (default 0) | Headers (`from`, `to`, `cc`, `subject`, `date`), `labels`, `body` (plain text; HTML converted to text when there is no text part), `body_truncated`, `next_offset`, `attachments` with `attachment_id`. Body window 20,000 characters. |
 | `read_thread` | `id` (any message in the thread) | `messages` in chronological order, each as `read_email` but with a 5,000-character body window and no offset. At most 50 messages. |
 | `list_labels` | `account` (optional) | Per account: label name, type, unread and total message counts. |
@@ -97,8 +98,9 @@ Without `account`, `search_email` asks each visible account for up to `limit` me
 (`messages.list` with `q`), fetches their metadata (`format=metadata`), merges by date
 descending and returns the first `limit`. The cursor is an opaque base64 JSON that records,
 per account, the Gmail page token plus the ids already consumed from the current page, so
-the next call continues exactly where the merge stopped. A cursor is rejected if it names an
-account that is no longer visible.
+the next call continues exactly where the merge stopped. A cursor naming an account that is
+no longer visible is rejected on a first call, but pagination tolerates an account that breaks or
+is hidden mid-way: its cursor entries are dropped and a warning is shown.
 
 ### Body extraction
 
@@ -109,12 +111,14 @@ account that is no longer visible.
 
 ### Attachments
 
+- `attachment_id` is the MIME part id (Gmail's attachmentId changes on every fetch).
 - Supported: `application/pdf`, `text/*`, `text/csv`, `text/html` (converted as above).
 - Size cap: 15 MB (checked from the part's declared size before downloading, and again on
   the decoded bytes).
 - PDFs are parsed with `pypdf` in a short-lived subprocess (`python -I -m
-  mintage.pdf_extract`) with a 10-second wall-clock timeout, an address-space limit
-  (`RLIMIT_AS`, 512 MB) and a 30-page cap. Bytes go in over stdin, text comes back over
+  mintage.gmail.pdf_extract`) with a 10-second wall-clock timeout, an address-space limit
+  (`RLIMIT_AS`, 512 MB) a 30-page cap and a 1,000,000-character text cap. The child runs with a minimal
+  environment (PATH only). Bytes go in over stdin, text comes back over
   stdout. Timeout, crash or parse error → `text: null`, `reason: "could not extract text"`.
 - Nothing is written to disk or the database.
 

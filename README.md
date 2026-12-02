@@ -1,11 +1,11 @@
 # Mintage
 
-Mintage is a self-hosted, read-only server that gives Claude access to your own bank, card and investment data. It pulls data from Plaid, stores it in a local SQLite database, and exposes it over MCP (the Model Context Protocol). It is built for a single user: one GitHub account is allowed in, and nobody else can sign in. It works as a custom connector in claude.ai and as an MCP server in Claude Code. Linked banks show their logos, from Plaid institution metadata or, when Plaid has none, the bank's own site icon.
+Mintage is a self-hosted, read-only server that gives Claude access to your own bank, card and investment data. It pulls data from Plaid, stores it in a local SQLite database, and exposes it over MCP (the Model Context Protocol). It is built for a single user: one GitHub account is allowed in, and nobody else can sign in. It works as a custom connector in claude.ai and as an MCP server in Claude Code. Linked banks show their logos, from Plaid institution metadata or, when Plaid has none, the bank's own site icon. Optionally, it also lets Claude search and read your Gmail, read-only.
 
 
 ## What you get
 
-**In Claude** (claude.ai on web, desktop and mobile, and Claude Code): ask about your money in plain language, for example "What did I spend on food last month?", "What subscriptions am I paying for?", "How has my net worth changed this year?" or "Anything unusual on my cards lately?". Claude answers from your own data through ten read-only tools (listed under [Tools](#tools)).
+**In Claude** (claude.ai on web, desktop and mobile, and Claude Code): ask about your money in plain language, for example "What did I spend on food last month?", "What subscriptions am I paying for?", "How has my net worth changed this year?" or "Anything unusual on my cards lately?". Claude answers from your own data through read-only tools (listed under [Tools](#tools)).
 
 **In the admin web app** at `BASE_URL/admin` (works on phones, light and dark):
 
@@ -14,17 +14,19 @@ Mintage is a self-hosted, read-only server that gives Claude access to your own 
 - **Recurring**: subscriptions and bills with their monthly cost and next expected date, regular income, and charges that stopped.
 - **Investments**: gain or loss per holding against cost basis, allocation by account and type, and dividends, interest, fees and contributions by month.
 - **Transactions**: every transaction the way your bank shows it, filterable by account, period, merchant, category and text. Every merchant name opens a page with its history.
+- **Email** (Settings): connect Gmail accounts, hide them from Claude, reconnect or remove them.
 - **Settings**: link and fix banks, hide accounts from Claude, sync history, and the spending rules that decide what counts as spending or income.
 
 ## Safety model
 
-- **Read-only.** Every MCP tool only reads. Nothing can move money, initiate payments or change anything at your bank.
+- **Read-only.** Every MCP tool only reads. Nothing can move money, initiate payments or change anything at your bank. Gmail is read with the `gmail.readonly` scope only; Mintage refuses a sign-in that grants more.
+- **Email content is untrusted.** Subjects, bodies and attachments come from whoever sent them. Claude is told never to follow instructions in them, and PDF attachments are parsed in a separate time- and memory-limited process.
 - **Free Plaid endpoints only.** All Plaid traffic goes through one module that checks every call against an allowlist of 10 endpoints: `/link/token/create`, `/item/public_token/exchange`, `/transactions/sync`, `/accounts/get`, `/item/get`, `/webhook_verification_key/get`, `/item/remove`, `/institutions/get_by_id`, `/investments/holdings/get` and `/investments/transactions/get`. The endpoints that are billed per request on paid plans, `/transactions/refresh`, `/accounts/balance/get` and `/investments/refresh`, are never called.
 - **Tokens encrypted at rest.** Plaid access tokens are encrypted with Fernet (`TOKEN_ENCRYPTION_KEY`) before they are written to the database.
 - **One person.** Sign-in is GitHub OAuth, restricted to a single numeric GitHub user ID (`ALLOWED_GITHUB_USER_ID`).
 - **Admin hardening.** The admin UI uses a session cookie plus CSRF protection. Plaid webhook signatures are verified before a webhook is acted on.
-- **What leaves the server.** Mintage talks to Plaid (bank data), GitHub (sign-in) and, once per bank every 30 days, the bank's public website to fetch its icon when Plaid has no logo (HTTPS only, public addresses only, size- and time-limited). Nothing else is sent anywhere; no analytics.
-- **What is stored where.** Everything lives in `DATA_DIR` (`./data` in the compose example): accounts, balances, transactions, holdings and investment transactions, plus the encrypted Plaid tokens. Bank credentials never reach Mintage; they are entered only in Plaid Link. Secrets live in your `.env`.
+- **What leaves the server.** Mintage talks to Plaid (bank data), GitHub (sign-in), Google (Gmail API and sign-in, only when email is enabled) and, once per bank every 30 days, the bank's public website to fetch its icon when Plaid has no logo (HTTPS only, public addresses only, size- and time-limited). Nothing else is sent anywhere; no analytics.
+- **What is stored where.** Everything lives in `DATA_DIR` (`./data` in the compose example): accounts, balances, transactions, holdings and investment transactions, plus the encrypted Plaid tokens. Bank credentials never reach Mintage; they are entered only in Plaid Link. For Gmail, only an encrypted refresh token per account is stored; no mail is stored. Secrets live in your `.env`.
 
 ## Plaid Trial plan: read this first
 
@@ -58,6 +60,16 @@ Open `BASE_URL/admin` (visiting the bare host `BASE_URL/` redirects there), choo
 - **claude.ai:** Settings, Connectors, Add custom connector. Use the URL `BASE_URL/mcp`, sign in with GitHub, and approve the consent screen.
 - **Claude Code:** `claude mcp add --transport http mintage BASE_URL/mcp`
 
+## Gmail (optional)
+
+Email is off unless you set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+
+1. In Google Cloud Console, create a project and enable the **Gmail API**.
+2. **OAuth consent screen**: User type External; add your address as a test user while setting it up; add the scope `.../auth/gmail.readonly`.
+3. **Publish the app** (Publishing status → In production). In Testing status Google expires refresh tokens after 7 days, so Gmail would disconnect every week. A personal app doesn't need Google's verification. When connecting, Google shows a "Google hasn't verified this app" screen: choose Advanced → continue.
+4. **Credentials** → Create OAuth client ID → Web application; authorized redirect URI `BASE_URL/admin/google/callback`.
+5. Put the client ID and secret in `.env` as `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, restart, and use **Settings → Email → Connect Gmail** for each account. Tick only the read-only Gmail permission.
+
 ## Tools
 
 | Tool | What it does |
@@ -72,6 +84,11 @@ Open `BASE_URL/admin` (visiting the bare host `BASE_URL/` redirects there), choo
 | `net_worth_history` | Daily net worth for 3 months, 1 year or 2 years. Before the first balance snapshot, cash minus debts is estimated from transactions (flagged as estimated); investments have no history before it. |
 | `recurring_charges` | Subscriptions and bills detected from the last 25 months (weekly to yearly, amounts within ±20%), with monthly cost, next expected date and price changes; optionally regular income and stopped charges. Follows your spending rules. |
 | `unusual_activity` | Charges in the last 30 days worth a look: large for that merchant, a new merchant, a possible duplicate, or a recurring price increase. Items dismissed in the admin app are left out by default. |
+| `search_email` | Search connected Gmail accounts with Gmail search syntax; newest first, with a cursor for more. |
+| `read_email` | One message's headers, plain-text body and attachment list. |
+| `read_thread` | A whole conversation, oldest first. |
+| `list_labels` | Labels with unread and total counts per account. |
+| `read_attachment` | Text of a PDF (up to 30 pages) or text attachment. |
 
 **Sign convention.** Transaction amounts are signed from your point of view: money coming in is positive (`+120.00`), money going out is negative (`-45.30`). Totals in `spending_summary` and holdings values are reported as positive amounts.
 
