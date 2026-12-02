@@ -25,6 +25,7 @@ class AdminDeps:
     cipher: TokenCipher
     executor: object
     clock: Callable[[], datetime]
+    google: object = None
 
 
 def current_session(deps: AdminDeps, request: Request) -> AdminSession | None:
