@@ -139,3 +139,10 @@ def test_error_codes_from_google_are_sanitised():
     with pytest.raises(gw.GoogleError) as exc:
         g.refresh("rt")
     assert exc.value.code == "invalid_request"
+
+
+@pytest.mark.parametrize(("value", "seconds"), [
+    (3599, 3599.0), ("3599", 3599.0), (None, 3600.0), ("soon", 3600.0), ([1], 3600.0),
+    (float("nan"), 3600.0), (float("inf"), 86_400.0), ("1e400", 86_400.0), (-5, 60.0)])
+def test_token_lifetime_is_sanitised(value, seconds):
+    assert gw._lifetime(value) == seconds

@@ -10,6 +10,7 @@ import { goTo } from "@/lib/navigate";
 import { cn } from "@/lib/utils";
 
 const EMAIL_KEY = ["email"];
+const CONNECT_TOAST = "gmail-connect-result";
 const RESULT_TEXT: Record<string, string> = {
   cancelled: "Gmail wasn't connected: the Google sign-in was cancelled.",
   scope: "Gmail wasn't connected: Mintage needs read-only Gmail access and nothing more. Tick only the read-only box.",
@@ -23,8 +24,9 @@ export function EmailPage() {
 
   useEffect(() => {
     const err = params.get("error");
-    if (params.get("connected")) toast.success("Gmail connected.");
-    else if (err) toast.error(RESULT_TEXT[err] ?? RESULT_TEXT.failed);
+    // A fixed id makes the toast idempotent: StrictMode runs effects twice in development.
+    if (params.get("connected")) toast.success("Gmail connected.", { id: CONNECT_TOAST });
+    else if (err) toast.error(RESULT_TEXT[err] ?? RESULT_TEXT.failed, { id: CONNECT_TOAST });
     if (params.has("connected") || params.has("error")) setParams({}, { replace: true });
   }, [params, setParams]);
 
@@ -85,9 +87,11 @@ export function EmailPage() {
               <div className="flex items-center gap-3">
                 {a.status !== "ok" && (
                   <Button variant="outline" size="sm" disabled={connect.isPending}
+                          aria-label={`Reconnect ${a.address}`}
                           onClick={() => connect.mutate()}>Reconnect</Button>
                 )}
                 <Button variant="ghost" size="sm" disabled={remove.isPending}
+                        aria-label={`Remove ${a.address}`}
                         onClick={() => {
                           if (window.confirm(`Remove ${a.address}? Claude loses access to it and Mintage revokes its Google token.`)) {
                             remove.mutate(a.id);

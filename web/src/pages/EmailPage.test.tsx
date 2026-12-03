@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
+import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "@/lib/api";
 import { goTo } from "@/lib/navigate";
@@ -21,6 +22,11 @@ const two: EmailAccounts = {
   ],
 };
 
+function Where() {
+  const loc = useLocation();
+  return <div data-testid="where">{loc.pathname + loc.search}</div>;
+}
+
 function renderWith(data: EmailAccounts, url = "/settings/email") {
   vi.spyOn(apiModule.api, "emailAccounts").mockResolvedValue(data);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -28,6 +34,7 @@ function renderWith(data: EmailAccounts, url = "/settings/email") {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
         <EmailPage />
+        <Where />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -64,7 +71,37 @@ describe("EmailPage", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     await userEvent.click(await screen.findByRole("switch", { name: "me@example.com visible to Claude" }));
     expect(hide).toHaveBeenCalledWith(1, true);
-    await userEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
+    await userEvent.click(screen.getByRole("button", { name: "Remove me@example.com" }));
     expect(remove).toHaveBeenCalledWith(1);
+  });
+
+  it("labels each account's buttons with its address", async () => {
+    renderWith(two);
+    expect(await screen.findByRole("button", { name: "Reconnect work@example.com" }))
+      .toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reconnect me@example.com" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove work@example.com" })).toBeInTheDocument();
+  });
+
+  it("shows the connect result once and clears it from the URL", async () => {
+    const ok = vi.spyOn(toast, "success");
+    renderWith(two, "/settings/email?connected=1");
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/settings\/email$/));
+    expect(ok).toHaveBeenCalledWith("Gmail connected.", { id: "gmail-connect-result" });
+  });
+
+  it("explains a refused scope", async () => {
+    const err = vi.spyOn(toast, "error");
+    renderWith(two, "/settings/email?error=scope");
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/settings\/email$/));
+    expect(err).toHaveBeenCalledWith(expect.stringMatching(/read-only/),
+                                     { id: "gmail-connect-result" });
+  });
+
+  it("treats an unknown error as a plain failure", async () => {
+    const err = vi.spyOn(toast, "error");
+    renderWith(two, "/settings/email?error=whatever");
+    await waitFor(() => expect(err).toHaveBeenCalledWith("Gmail wasn't connected. Try again.",
+                                                         { id: "gmail-connect-result" }));
   });
 });

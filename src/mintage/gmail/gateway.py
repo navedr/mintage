@@ -59,6 +59,15 @@ def _error_code(data: dict, status: int) -> str:
     return f"http_{status}"
 
 
+def _lifetime(value) -> float:
+    """expires_in as seconds, kept to 1 minute-1 day; Google's normal value is 3599."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return 3600.0
+    return min(max(seconds, 60.0), 86_400.0) if seconds == seconds else 3600.0
+
+
 def _json(resp: httpx.Response) -> dict:
     try:
         data = resp.json()
@@ -111,7 +120,7 @@ class GoogleGateway:
             raise NeedsReconnect("invalid_grant", 400)
         if resp.status_code != 200 or not data.get("access_token"):
             raise GoogleError(_error_code(data, resp.status_code), resp.status_code)
-        return str(data["access_token"]), float(data.get("expires_in", 3600))
+        return str(data["access_token"]), _lifetime(data.get("expires_in"))
 
     def revoke(self, token: str) -> bool:
         """Best effort: revoking any token of a grant revokes the whole grant."""

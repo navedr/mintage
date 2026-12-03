@@ -82,6 +82,13 @@ def register_email_api(mcp: FastMCP, deps: AdminDeps) -> None:
         return JSONResponse({"url": deps.google.authorize_url(
             state=state, code_challenge=_challenge(verifier), redirect_uri=redirect_uri)})
 
+    async def revoke_refused(refresh_token: str) -> None:
+        """Hand back a grant Mintage won't keep. If Google doesn't confirm, say so in the log:
+        the grant stays listed under the Google account's third-party access until removed."""
+        if not await run_in_threadpool(deps.google.revoke, refresh_token):
+            log.warning("gmail revoke failed", extra={"event": "gmail_connect",
+                                                      "reason": "revoke_failed"})
+
     @mcp.custom_route("/admin/google/callback", methods=["GET"])
     async def callback(request: Request):
         def fail(reason: str, shown: str = "failed") -> RedirectResponse:
@@ -111,12 +118,12 @@ def register_email_api(mcp: FastMCP, deps: AdminDeps) -> None:
             return fail("exchange_failed")
         granted = set(str(tokens.get("scope", "")).split())
         if READONLY_SCOPE not in granted or not granted <= GRANTED_OK:
-            await run_in_threadpool(deps.google.revoke, tokens["refresh_token"])
+            await revoke_refused(tokens["refresh_token"])
             return fail("scope", "scope")
         try:
             address = await run_in_threadpool(deps.google.userinfo_email, tokens["access_token"])
         except GoogleError:
-            await run_in_threadpool(deps.google.revoke, tokens["refresh_token"])
+            await revoke_refused(tokens["refresh_token"])
             return fail("userinfo_failed")
         # An existing address gets the new token. The old one is NOT revoked: revoking any
         # token of a Google grant revokes the whole grant, including the new token.

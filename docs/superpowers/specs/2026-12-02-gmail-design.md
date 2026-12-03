@@ -108,6 +108,19 @@ is hidden mid-way: its cursor entries are dropped and a warning is shown.
   stdlib `html.parser` converter (drops `script`/`style`, keeps link text plus URL, collapses
   whitespace).
 - Decode with the declared charset, falling back to UTF-8 with replacement.
+- Elements hidden with inline `display:none`, `visibility:hidden|collapse`, a zero `opacity` or
+  `font-size`, a zero (max-)height/width together with `overflow:hidden`, or the `hidden`
+  attribute are dropped, and the result carries `hidden_text_removed: true` (hidden preheaders
+  are a prompt-injection vector). Hidden elements end where a browser would end them: `<div/>`
+  does not close a div, stray end tags are ignored, optional end tags close implicitly. CSS
+  escapes and stylesheet rules are not decoded. Links with no text are dropped.
+- In `read_thread` a message that can't be parsed appears as `{id, error}` instead of failing
+  the thread, and bodies fetched by reference share one 15 MB budget per thread. In
+  `search_email` such a message is skipped with a warning.
+- A body part Gmail stores by reference (`attachmentId`, no `data`) is fetched with
+  `messages.attachments.get`, under the 15 MB cap.
+- The MIME walk is iterative and refuses more than 50 levels or 1,000 parts. A message that
+  can't be parsed becomes a per-account warning (search, labels) or a tool error (reads).
 
 ### Attachments
 

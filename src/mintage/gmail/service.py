@@ -14,8 +14,9 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -42,6 +43,11 @@ NO_ACCOUNTS = "No Gmail accounts are connected. Connect one at /admin/settings/e
 CURSOR_MAX = 4096
 ID_RE = re.compile(r"^(\d{1,9}):([A-Za-z0-9_-]{1,64})$")
 PART_RE = re.compile(r"^[0-9][0-9.]{0,31}$")
+# What a malformed or hostile Gmail response raises while it is being shaped
+# (binascii.Error and mime.MalformedMessage are ValueErrors).
+MALFORMED = (ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError)
+THREAD_FETCH_MAX = ATTACHMENT_MAX_BYTES  # bodies fetched by reference, across a whole thread
+UNREADABLE = "Mintage couldn't read this message."
 
 
 class EmailInputError(ValueError):
@@ -63,10 +69,22 @@ def _join(warnings: list[str]) -> str | None:
     return " ".join(dict.fromkeys(warnings)) or None
 
 
+def _ts(msg: dict) -> int:
+    """internalDate in ms, for sorting; 0 when missing or not a number."""
+    try:
+        return int(msg.get("internalDate", 0) or 0)
+    except (ValueError, TypeError, OverflowError):
+        return 0
+
+
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _date(msg: dict) -> str | None:
     try:
         return iso(datetime.fromtimestamp(int(msg["internalDate"]) / 1000, UTC))
-    except (KeyError, ValueError, TypeError):
+    except (KeyError, ValueError, TypeError, OverflowError, OSError):  # OSError: out of range
         return None
 
 
@@ -85,6 +103,7 @@ class EmailService:
         self._pdf = pdf_extractor
         self._tokens: dict[int, tuple[str, float]] = {}
         self._lock = threading.Lock()
+        self._account_locks: dict[int, threading.Lock] = {}
 
     # ---- accounts and tokens ------------------------------------------------
 
@@ -117,26 +136,35 @@ class EmailService:
             raise EmailUnavailable(_reconnect_text(row["address"]))
         return Account(row["id"], row["address"], row["refresh_token_enc"]), m.group(2)
 
-    def _token(self, acct: Account, *, force: bool = False) -> str:
-        now = self._clock()
+    def _token(self, acct: Account, *, rejected: str | None = None) -> str:
+        """A valid access token. `rejected` is one Google just refused: replace it.
+
+        Refreshes for one account are serialised, so parallel calls that all see an expired
+        (or rejected) token cause one refresh, not one each.
+        """
         with self._lock:
-            cached = self._tokens.get(acct.id)
-        if cached and not force and cached[1] > now + TOKEN_MARGIN_SECONDS:
-            return cached[0]
-        try:
-            refresh_token = self._cipher.decrypt(acct.refresh_token_enc)
-        except InvalidToken:
-            raise NeedsReconnect("token_unreadable") from None
-        token, ttl = self._gw.refresh(refresh_token)
-        with self._lock:
-            self._tokens[acct.id] = (token, now + ttl)
-        return token
+            account_lock = self._account_locks.setdefault(acct.id, threading.Lock())
+        with account_lock:
+            now = self._clock()
+            with self._lock:
+                cached = self._tokens.get(acct.id)
+            if cached and cached[1] > now + TOKEN_MARGIN_SECONDS and cached[0] != rejected:
+                return cached[0]
+            try:
+                refresh_token = self._cipher.decrypt(acct.refresh_token_enc)
+            except InvalidToken:
+                raise NeedsReconnect("token_unreadable") from None
+            token, ttl = self._gw.refresh(refresh_token)
+            with self._lock:
+                self._tokens[acct.id] = (token, now + ttl)
+            return token
 
     def _call(self, acct: Account, fn, *args, **kwargs):
+        token = self._token(acct)
         try:
-            return fn(self._token(acct), *args, **kwargs)
+            return fn(token, *args, **kwargs)
         except Unauthorized:
-            return fn(self._token(acct, force=True), *args, **kwargs)
+            return fn(self._token(acct, rejected=token), *args, **kwargs)
 
     def _mark_reconnect(self, acct: Account, code: str) -> None:
         with self._lock:
@@ -146,7 +174,23 @@ class EmailService:
         log.warning("gmail account needs reconnecting",
                     extra={"event": "gmail", "email_account_id": acct.id, "error_code": code})
 
-    def _one(self, acct: Account, fn, *args, **kwargs):
+    def _malformed(self, acct: Account) -> None:
+        log.warning("gmail response unreadable", extra={
+            "event": "gmail", "email_account_id": acct.id, "error_code": "malformed_response"})
+
+    @contextmanager
+    def _shaping(self, acct: Account) -> Iterator[None]:
+        """Turns errors from a malformed Gmail response into EmailUnavailable."""
+        try:
+            yield
+        except (EmailInputError, EmailUnavailable):
+            raise
+        except MALFORMED:
+            self._malformed(acct)
+            raise EmailUnavailable(f"Gmail sent a message from {acct.address} that Mintage"
+                                   " couldn't read.") from None
+
+    def _one(self, acct: Account, fn, *args, what: str = "message", **kwargs):
         """A call for one account; failures become EmailInputError/EmailUnavailable."""
         try:
             return self._call(acct, fn, *args, **kwargs)
@@ -155,18 +199,20 @@ class EmailService:
             raise EmailUnavailable(_reconnect_text(acct.address)) from None
         except GoogleError as exc:
             if exc.code == "not_found":
-                raise EmailInputError("Gmail has no message with that id; it may have been"
+                raise EmailInputError(f"Gmail has no {what} with that id; it may have been"
                                       " deleted.") from None
             log.warning("gmail call failed", extra={"event": "gmail", "email_account_id": acct.id,
                                                     "error_code": exc.code})
             raise EmailUnavailable(f"Gmail didn't answer for {acct.address} ({exc.code})."
                                    " Try again shortly.") from None
 
-    def _each(self, accounts: list[Account], fn,
-              reconnect: set[int] | None = None) -> tuple[dict[int, object], list[str]]:
+    def _each(self, accounts: list[Account], fn, reconnect: set[int] | None = None,
+              earlier: list[str] | None = None) -> tuple[dict[int, object], list[str]]:
         """fn(account) for every account in parallel; failures become warnings.
 
-        Ids of accounts that need reconnecting are added to `reconnect` when given.
+        Ids of accounts that need reconnecting or sent a malformed response are added to
+        `reconnect` when given; search drops them from the cursor. If every
+        account fails, EmailUnavailable carries `earlier` warnings plus the failures.
         """
         results: dict[int, object] = {}
         warnings: list[str] = []
@@ -187,8 +233,16 @@ class EmailService:
                         "event": "gmail", "email_account_id": acct.id, "error_code": exc.code})
                     warnings.append(f"{acct.address}: Gmail didn't answer ({exc.code}), so its"
                                     " results are missing.")
+                except (EmailInputError, EmailUnavailable):
+                    raise
+                except MALFORMED:
+                    self._malformed(acct)
+                    if reconnect is not None:  # a malformed listing won't fix itself on retry
+                        reconnect.add(acct.id)
+                    warnings.append(f"{acct.address}: Gmail sent a response Mintage couldn't"
+                                    " read, so its results are missing.")
         if not results:
-            raise EmailUnavailable(" ".join(warnings))
+            raise EmailUnavailable(_join((earlier or []) + warnings) or "Gmail didn't answer.")
         return results, warnings
 
     # ---- shaping --------------------------------------------------------------
@@ -200,10 +254,24 @@ class EmailService:
                 "date": _date(msg), "snippet": html.unescape(msg.get("snippet", "")),
                 "labels": list(msg.get("labelIds", []))}
 
-    def _full(self, acct: Account, msg: dict, *, window: int, offset: int = 0) -> dict:
+    def _full(self, acct: Account, msg: dict, *, window: int, offset: int = 0,
+              budget: list[int] | None = None) -> dict:
+        """`budget` ([bytes left]) caps bodies fetched by reference across several messages."""
         payload = msg.get("payload", {})
         h = mime.headers(payload)
-        body = mime.body_text(payload)
+
+        def fetch(attachment_id: str) -> bytes:  # a large body Gmail stored by reference
+            data = self._one(acct, self._gw.get_attachment, msg["id"], attachment_id,
+                             what="message body").get("data", "")
+            raw = mime.b64url_decode(data or "")
+            if budget is not None:
+                budget[0] -= len(raw)
+            return raw
+
+        cap = ATTACHMENT_MAX_BYTES if budget is None else max(0, min(ATTACHMENT_MAX_BYTES,
+                                                                       budget[0]))
+        parsed = mime.body(payload, fetch, cap)
+        body = parsed.text
         chunk = body[offset:offset + window]
         end = offset + len(chunk)
         return {"id": f"{acct.id}:{msg['id']}", "thread_id": f"{acct.id}:{msg.get('threadId')}",
@@ -211,6 +279,7 @@ class EmailService:
                 "cc": h.get("cc"), "subject": h.get("subject"), "date": _date(msg),
                 "labels": list(msg.get("labelIds", [])), "body": chunk,
                 "body_truncated": end < len(body),
+                "hidden_text_removed": parsed.hidden_text_removed,
                 "next_offset": end if end < len(body) else None,
                 "attachments": [{"attachment_id": a.part_id, "name": a.name,
                                  "type": a.mime_type, "size": a.size}
@@ -254,7 +323,7 @@ class EmailService:
                cursor: str | None = None) -> dict:
         if not isinstance(query, str) or not query.strip() or len(query) > QUERY_MAX:
             raise EmailInputError("query must be 1-500 characters of Gmail search syntax.")
-        if not isinstance(limit, int) or not 1 <= limit <= SEARCH_MAX:
+        if not _is_int(limit) or not 1 <= limit <= SEARCH_MAX:
             raise EmailInputError("limit must be between 1 and 50.")
         accounts, warnings, any_visible = self._scope(account)
         if not any_visible:
@@ -268,36 +337,46 @@ class EmailService:
             page_token, skip, size = state[str(acct.id)]
             listing = self._call(acct, self._gw.list_messages, query=query, max_results=size,
                                  page_token=page_token)
-            refs = listing.get("messages", []) or []
+            refs = (listing.get("messages", []) or [])[:size]
             wanted = refs[skip:skip + limit]
 
-            def meta(ref: dict) -> dict | None:
+            unreadable = 0
+
+            def meta(ref: dict) -> tuple[int, dict] | None:
+                nonlocal unreadable
                 try:
-                    return self._call(acct, self._gw.get_message, ref["id"], fmt="metadata")
+                    m = self._call(acct, self._gw.get_message, ref["id"], fmt="metadata")
+                    return _ts(m), self._summary(acct, m)
                 except GoogleError as exc:
                     if exc.code == "not_found":  # deleted between list and get
                         return None
                     raise
+                except MALFORMED:  # skip just this message; the page still moves on
+                    unreadable += 1
+                    return None
 
             with ThreadPoolExecutor(max_workers=WORKERS) as pool:
                 fetched = list(pool.map(meta, wanted))
-            # (position in this page's refs, message); deleted messages leave gaps
-            metas = [(i, m) for i, m in enumerate(fetched) if m is not None]
+            if unreadable:
+                self._malformed(acct)
+            # (position in this page's refs, date, summary); skipped messages leave gaps
+            metas = [(i, *m) for i, m in enumerate(fetched) if m is not None]
+            next_token = listing.get("nextPageToken")
             return {"metas": metas, "fetched": len(wanted), "on_page": len(refs),
-                    "next": listing.get("nextPageToken"), "page_token": page_token,
-                    "skip": skip, "size": size}
+                    "next": next_token if isinstance(next_token, str) else None,
+                    "page_token": page_token, "skip": skip, "size": size,
+                    "unreadable": unreadable}
 
         reconnect: set[int] = set()
-        results, failed = self._each(active, fetch, reconnect) if active else ({}, [])
-        ranked = sorted(((a, m, i) for a in active if a.id in results
-                         for i, m in results[a.id]["metas"]),
-                        key=lambda t: int(t[1].get("internalDate", 0) or 0),
-                        reverse=True)[:limit]
-        merged = [(a, m) for a, m, _ in ranked]
+        results, failed = (self._each(active, fetch, reconnect, warnings) if active
+                           else ({}, []))
+        ranked = sorted(((a, ts, summary, i) for a in active if a.id in results
+                         for i, ts, summary in results[a.id]["metas"]),
+                        key=lambda t: t[1], reverse=True)[:limit]
         # Refs consumed per account: all it fetched, unless the merge cut some of its messages
         # off, in which case up to and including its last message shown.
         shown: dict[int, list[int]] = {}
-        for a, _, i in ranked:
+        for a, _, _, i in ranked:
             shown.setdefault(a.id, []).append(i)
         used: dict[int, int] = {}
         for acct in active:
@@ -318,30 +397,48 @@ class EmailService:
                 new_state[str(acct.id)] = [r["page_token"], consumed, r["size"]]
             elif r["next"]:
                 new_state[str(acct.id)] = [r["next"], 0, limit]
-        return {"messages": [self._summary(a, m) for a, m in merged],
+        for acct in active:
+            r = results.get(acct.id)
+            if r is not None and r["unreadable"]:
+                failed.append(f"{acct.address}: {r['unreadable']} message(s) couldn't be read"
+                              " and were skipped.")
+        return {"messages": [summary for _, _, summary, _ in ranked],
                 "next_cursor": self._encode_cursor(new_state, query, account) if new_state
                 else None,
                 "warning": _join(warnings + failed)}
 
     def read_email(self, *, id: str, offset: int = 0) -> dict:  # noqa: A002 - tool parameter
-        if not isinstance(offset, int) or offset < 0:
+        if not _is_int(offset) or offset < 0:
             raise EmailInputError("offset must be 0 or more.")
         acct, gid = self._resolve(id)
         msg = self._one(acct, self._gw.get_message, gid, fmt="full")
-        return {**self._full(acct, msg, window=BODY_WINDOW, offset=offset), "warning": None}
+        with self._shaping(acct):
+            return {**self._full(acct, msg, window=BODY_WINDOW, offset=offset), "warning": None}
 
     def read_thread(self, *, id: str) -> dict:  # noqa: A002
         acct, gid = self._resolve(id)
         meta = self._one(acct, self._gw.get_message, gid, fmt="metadata")
-        thread = self._one(acct, self._gw.get_thread, str(meta.get("threadId") or gid))
-        messages = sorted(thread.get("messages", []) or [],
-                          key=lambda m: int(m.get("internalDate", 0) or 0))
-        shown = messages[-THREAD_MAX:]
-        warning = (f"Showing the last {THREAD_MAX} of {len(messages)} messages."
-                   if len(messages) > THREAD_MAX else None)
-        return {"thread_id": f"{acct.id}:{thread.get('id', gid)}", "account": acct.address,
-                "messages": [self._full(acct, m, window=THREAD_BODY_WINDOW) for m in shown],
-                "warning": warning}
+        with self._shaping(acct):
+            thread_id = str(meta.get("threadId") or gid)
+        thread = self._one(acct, self._gw.get_thread, thread_id, what="thread")
+        with self._shaping(acct):
+            messages = sorted(thread.get("messages", []) or [], key=_ts)
+            shown = messages[-THREAD_MAX:]
+            warning = (f"Showing the last {THREAD_MAX} of {len(messages)} messages."
+                       if len(messages) > THREAD_MAX else None)
+            budget = [THREAD_FETCH_MAX]
+
+            def one(m: dict) -> dict:
+                try:
+                    return self._full(acct, m, window=THREAD_BODY_WINDOW, budget=budget)
+                except MALFORMED:  # one hostile message mustn't hide the rest of the thread
+                    self._malformed(acct)
+                    mid = m.get("id") if isinstance(m, dict) else None
+                    return {"id": f"{acct.id}:{mid}" if isinstance(mid, str) else None,
+                            "error": UNREADABLE}
+
+            return {"thread_id": f"{acct.id}:{thread.get('id', gid)}", "account": acct.address,
+                    "messages": [one(m) for m in shown], "warning": warning}
 
     def list_labels(self, *, account: str | None = None) -> dict:
         accounts, warnings, any_visible = self._scope(account)
@@ -364,48 +461,58 @@ class EmailService:
                      "unread": d.get("messagesUnread"), "total": d.get("messagesTotal")}
                     for d in details if d is not None]
 
-        results, failed = self._each(accounts, labels) if accounts else ({}, [])
+        results, failed = (self._each(accounts, labels, earlier=warnings) if accounts
+                           else ({}, []))
         return {"accounts": [{"account": a.address, "labels": results[a.id]}
                              for a in accounts if a.id in results],
                 "warning": _join(warnings + failed)}
 
     def read_attachment(self, *, id: str, attachment_id: str, offset: int = 0) -> dict:  # noqa: A002
-        if not isinstance(offset, int) or offset < 0:
+        if not _is_int(offset) or offset < 0:
             raise EmailInputError("offset must be 0 or more.")
         if not isinstance(attachment_id, str) or not PART_RE.fullmatch(attachment_id):
             raise EmailInputError("attachment_id must be one listed by read_email.")
         acct, gid = self._resolve(id)
         msg = self._one(acct, self._gw.get_message, gid, fmt="full")
+        with self._shaping(acct):
+            return self._attachment(acct, gid, msg, id, attachment_id, offset)
+
+    def _attachment(self, acct: Account, gid: str, msg: dict, message_id: str,
+                    attachment_id: str, offset: int) -> dict:
         part = mime.find_part(msg.get("payload", {}), attachment_id)
         if part is None or not part.get("filename"):
             raise EmailInputError("That message has no attachment with that attachment_id.")
         mime_type = str(part.get("mimeType", "")).lower()
         body = part.get("body", {}) or {}
-        info = {"id": id, "attachment_id": attachment_id, "name": part["filename"],
+        info = {"id": message_id, "attachment_id": attachment_id, "name": part["filename"],
                 "type": mime_type, "size": int(body.get("size", 0) or 0)}
 
         def no_text(reason: str) -> dict:
             return {**info, "text": None, "reason": reason, "next_offset": None,
-                    "warning": None}
+                    "hidden_text_removed": False, "warning": None}
 
         if mime_type != "application/pdf" and not mime_type.startswith("text/"):
             return no_text("Mintage only reads text from PDF and text attachments.")
         if info["size"] > ATTACHMENT_MAX_BYTES:
             return no_text("The attachment is larger than 15 MB.")
-        data = (self._one(acct, self._gw.get_attachment, gid, body["attachmentId"]).get("data", "")
+        data = (self._one(acct, self._gw.get_attachment, gid, body["attachmentId"],
+                          what="attachment").get("data", "")
                 if body.get("attachmentId") else body.get("data", ""))
         raw = mime.b64url_decode(data or "")
         if len(raw) > ATTACHMENT_MAX_BYTES:
             return no_text("The attachment is larger than 15 MB.")
+        hidden = False
         if mime_type == "application/pdf":
             text = self._pdf(raw)
         else:
             text = mime.decode_bytes(raw, mime.charset(part))
             if mime_type == "text/html":
-                text = mime.html_to_text(text)
+                converted = mime.html_text(text)
+                text, hidden = converted.text, converted.hidden_text_removed
         if text is None:
             return no_text("Mintage could not extract text from this file.")
         chunk = text[offset:offset + BODY_WINDOW]
         end = offset + len(chunk)
         return {**info, "text": chunk, "reason": None,
-                "next_offset": end if end < len(text) else None, "warning": None}
+                "next_offset": end if end < len(text) else None,
+                "hidden_text_removed": hidden, "warning": None}

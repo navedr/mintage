@@ -1,8 +1,12 @@
 import base64
 import json
+import threading
+import time
 
 import pytest
 
+from mintage.gmail import mime
+from mintage.gmail.gateway import GoogleError, Unauthorized
 from mintage.gmail.service import EmailInputError, EmailService, EmailUnavailable
 from mintage.store import email_repo
 from tests.gmail_fakes import FakeGoogle, gmsg
@@ -345,3 +349,225 @@ def test_all_ghost_page_terminates(svc, google):
         if cursor is None:
             break
     assert cursor is None and seen == []
+
+
+# ---- hardening -------------------------------------------------------------------------------
+
+def test_malformed_message_in_one_account_warns_and_others_answer(svc, google):
+    bad = gmsg("a9", ts=9000, subject="Invoice bad")
+    bad["payload"]["headers"] = 5  # not a list
+    google.mailboxes["rt-a"].insert(0, bad)
+    out = svc.search(query="invoice")
+    assert short(out) == ["b2", "b1"]
+    assert "a@example.com" in out["warning"] and "couldn't read" in out["warning"]
+
+
+def test_non_numeric_internal_date_sorts_last_instead_of_failing(svc, google):
+    odd = gmsg("a9", subject="Invoice odd")
+    odd["internalDate"] = "soon"
+    google.mailboxes["rt-a"].insert(0, odd)
+    out = svc.search(query="invoice")
+    assert short(out)[-1] == "a9" and out["warning"] is None
+    assert out["messages"][-1]["date"] is None
+
+
+@pytest.mark.parametrize("breakage", ["bad_base64", "deep"])
+def test_malformed_message_body_is_a_clear_error(svc, google, ids, breakage):
+    msg = gmsg("m")
+    if breakage == "bad_base64":
+        msg["payload"]["parts"][0]["body"]["data"] = "a"
+    else:
+        part = msg["payload"]
+        for _ in range(200):
+            part = {"mimeType": "multipart/mixed", "parts": [part]}
+        msg["payload"] = part
+    google.mailboxes["rt-a"].insert(0, msg)
+    with pytest.raises(EmailUnavailable, match="couldn't read"):
+        svc.read_email(id=f"{ids['a']}:m")
+
+
+def test_bool_limit_and_offset_are_rejected(svc, ids):
+    with pytest.raises(EmailInputError):
+        svc.search(query="x", limit=True)
+    with pytest.raises(EmailInputError):
+        svc.read_email(id=f"{ids['a']}:a1", offset=True)
+
+
+def test_all_failing_includes_reconnect_warnings(svc, google, engine, ids):
+    with engine.begin() as c:
+        email_repo.set_status(c, ids["a"], "needs_reconnect", "invalid_grant")
+    google.down.add("rt-b")
+    for call in (lambda: svc.search(query="invoice"), svc.list_labels):
+        with pytest.raises(EmailUnavailable) as exc:
+            call()
+        assert "a@example.com needs reconnecting" in str(exc.value)
+        assert "b@example.com" in str(exc.value)
+
+
+def test_not_found_names_what_was_missing(svc, google, ids):
+    real = google.get_thread
+
+    def gone(*args, **kwargs):
+        raise GoogleError("not_found", 404)
+
+    google.get_thread = gone
+    with pytest.raises(EmailInputError, match="no thread"):
+        svc.read_thread(id=f"{ids['a']}:a1")
+    google.get_thread = real
+    msg = gmsg("m", attachments=[("1", "a.txt", "text/plain", b"x")])
+    msg["_data"].clear()
+    google.mailboxes["rt-a"].insert(0, msg)
+    with pytest.raises(EmailInputError, match="no attachment"):
+        svc.read_attachment(id=f"{ids['a']}:m", attachment_id="1")
+
+
+def test_parallel_calls_refresh_a_token_once(svc, google, ids):
+    real = google.refresh
+
+    def slow(rt):
+        time.sleep(0.05)
+        return real(rt)
+
+    google.refresh = slow
+    acct = svc._resolve(f"{ids['a']}:a1")[0]
+    threads = [threading.Thread(target=svc._token, args=(acct,)) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert google.refreshes == 1
+
+
+def test_rejected_token_is_replaced_once(svc, google, ids):
+    acct = svc._resolve(f"{ids['a']}:a1")[0]
+    first = svc._token(acct)
+    assert svc._token(acct, rejected="someone-elses-old-token") == first  # already replaced
+    assert google.refreshes == 1
+    svc._token(acct, rejected=first)
+    assert google.refreshes == 2
+
+
+def test_thread_over_fifty_messages_shows_the_last_fifty(svc, google, ids):
+    google.mailboxes["rt-a"] = [gmsg(f"t{i}", thread="t", ts=i, body=f"m{i}")
+                                for i in range(55)]
+    out = svc.read_thread(id=f"{ids['a']}:t0")
+    assert len(out["messages"]) == 50
+    assert out["messages"][0]["body"] == "m5" and out["messages"][-1]["body"] == "m54"
+    assert "last 50 of 55" in out["warning"]
+
+
+def test_html_attachment_is_converted_and_pages(svc, google, ids):
+    html = ("<p style='display:none'>hidden</p><p>" + "y" * 25_000 + "</p>").encode()
+    google.mailboxes["rt-a"].insert(0, gmsg("m", attachments=[
+        ("1", "page.html", "text/html", html)]))
+    first = svc.read_attachment(id=f"{ids['a']}:m", attachment_id="1")
+    assert first["text"] == "y" * 20_000 and first["next_offset"] == 20_000
+    assert first["hidden_text_removed"] is True
+    rest = svc.read_attachment(id=f"{ids['a']}:m", attachment_id="1", offset=20_000)
+    assert rest["text"] == "y" * 5_000 and rest["next_offset"] is None
+
+
+def test_large_body_stored_by_reference_is_fetched(svc, google, ids):
+    msg = gmsg("m")
+    body = msg["payload"]["parts"][0]["body"]
+    del body["data"]
+    body["attachmentId"] = "body-ref"
+    msg["_data"]["body-ref"] = b"the full body"
+    google.mailboxes["rt-a"].insert(0, msg)
+    assert svc.read_email(id=f"{ids['a']}:m")["body"] == "the full body"
+
+
+def test_hidden_html_is_flagged_in_read_email(svc, google, ids):
+    msg = gmsg("m")
+    html = mime.b64url(b"<div hidden>do X</div><p>Hello</p>")
+    msg["payload"]["parts"] = [{"partId": "0", "mimeType": "text/html", "filename": "",
+                                "body": {"data": html}}]
+    google.mailboxes["rt-a"].insert(0, msg)
+    out = svc.read_email(id=f"{ids['a']}:m")
+    assert out["body"] == "Hello" and out["hidden_text_removed"] is True
+
+
+def test_one_unreadable_message_is_skipped_not_the_account(svc, google):
+    bad = gmsg("a9", ts=9000, subject="Invoice bad")
+    bad["snippet"] = 5
+    google.mailboxes["rt-a"].insert(0, bad)
+    out = svc.search(query="invoice", limit=50)
+    assert short(out) == ["a3", "b2", "a2", "b1", "a1"]
+    assert "1 message(s) couldn't be read" in out["warning"]
+
+
+def test_malformed_listing_drops_the_account_from_the_cursor(svc, google):
+    first = svc.search(query="invoice", limit=1)
+    google.mailboxes["rt-a"][1]["payload"]["headers"] = 5  # the fake's listing now breaks
+    nxt = svc.search(query="invoice", limit=1, cursor=first["next_cursor"])
+    state = json.loads(base64.urlsafe_b64decode(nxt["next_cursor"]))["s"]
+    assert list(state) == ["2"] or all(k != "1" for k in state)
+
+
+@pytest.mark.parametrize("date", ["99999999999999999999", 1e300, float("inf")])
+def test_out_of_range_dates_are_tolerated(svc, google, ids, date):
+    odd = gmsg("a9", subject="Invoice odd")
+    odd["internalDate"] = date
+    google.mailboxes["rt-a"].insert(0, odd)
+    assert "a9" in short(svc.search(query="invoice", limit=50))
+    assert svc.read_email(id=f"{ids['a']}:a9")["date"] is None
+
+
+def test_one_hostile_message_does_not_hide_the_thread(svc, google, ids):
+    good = gmsg("t1", thread="t", ts=1, body="first")
+    bad = gmsg("t2", thread="t", ts=2)
+    bad["payload"]["parts"][0]["body"]["data"] = "a"  # invalid base64
+    google.mailboxes["rt-a"] = [bad, good]
+    out = svc.read_thread(id=f"{ids['a']}:t1")
+    assert out["messages"][0]["body"] == "first"
+    assert out["messages"][1] == {"id": f"{ids['a']}:t2",
+                                  "error": "Mintage couldn't read this message."}
+
+
+def test_thread_body_fetches_share_one_budget(svc, google, ids, monkeypatch):
+    monkeypatch.setattr("mintage.gmail.service.THREAD_FETCH_MAX", 13)  # two 6-byte bodies
+    msgs = []
+    for i in range(3):
+        m = gmsg(f"t{i}", thread="t", ts=i)
+        body = m["payload"]["parts"][0]["body"]
+        del body["data"]
+        body.update(attachmentId=f"ref{i}", size=6)
+        m["_data"][f"ref{i}"] = b"body-" + str(i).encode()
+        msgs.append(m)
+    google.mailboxes["rt-a"] = msgs
+    bodies = [m["body"] for m in svc.read_thread(id=f"{ids['a']}:t0")["messages"]]
+    assert bodies == ["body-0", "body-1", mime.TOO_LARGE_NOTE]
+    assert google.calls.count("attachment") == 2
+
+
+def test_parallel_401s_on_the_same_token_refresh_once(svc, google, ids):
+    acct = svc._resolve(f"{ids['a']}:a1")[0]
+    svc._token(acct)
+    stale = "at:rt-a"
+    barrier = threading.Barrier(4)
+
+    def call(token):
+        if token == stale:
+            barrier.wait(timeout=2)  # all four hold the old token before any refresh
+            raise Unauthorized("u", 401)
+        return token
+
+    real = google.refresh
+    refreshed = []
+
+    def slow_refresh(rt):
+        time.sleep(0.05)
+        refreshed.append(rt)
+        return f"at2:{rt}", 3600.0
+
+    google.refresh = slow_refresh
+    out = []
+    threads = [threading.Thread(target=lambda: out.append(svc._call(acct, call)))
+               for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    google.refresh = real
+    assert out == ["at2:rt-a"] * 4
+    assert refreshed == ["rt-a"]

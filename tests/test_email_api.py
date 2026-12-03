@@ -1,3 +1,5 @@
+import base64
+import hashlib
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
 
@@ -9,6 +11,7 @@ from mintage.admin.deps import AdminDeps
 from mintage.admin.email_api import register_email_api
 from mintage.admin.sessions import SESSION_COOKIE, SessionStore
 from mintage.config import load_settings
+from mintage.gmail.gateway import GoogleError
 from mintage.store import email_repo
 from tests.fakes import FakeGateway, FakeGitHub, InlineExecutor, RecordingSync
 from tests.gmail_fakes import FakeGoogle
@@ -154,3 +157,89 @@ def test_remove_survives_unreadable_token(ctx, google, engine):
         "ok": True}
     assert google.revoked_tokens == []
     assert client.get("/admin/api/email").json()["accounts"] == []
+
+
+# ---- hardening -------------------------------------------------------------------------------
+
+@pytest.fixture
+def account(engine, cipher):
+    with engine.begin() as c:
+        return email_repo.upsert_account(c, address="a@example.com",
+                                         refresh_token_enc=cipher.encrypt("rt-a"), now="x")
+
+
+@pytest.mark.parametrize("action", ["hidden", "remove"])
+@pytest.mark.parametrize("headers", [
+    lambda s: {"origin": "https://evil.example", "x-csrf-token": s.csrf_token},
+    lambda s: {"origin": "https://testserver", "x-csrf-token": "wrong"},
+    lambda s: {"origin": "https://testserver"},
+])
+def test_mutations_need_same_origin_and_csrf_token(ctx, google, account, action, headers):
+    client, _, session = ctx
+    r = client.post(f"/admin/api/email/{account}/{action}", json={"hidden": True},
+                    headers=headers(session))
+    assert r.status_code == 403
+    assert google.revoked_tokens == []
+    assert client.get("/admin/api/email").json()["accounts"][0]["hidden"] is False
+
+
+def test_state_expires_after_ten_minutes(ctx, google, monkeypatch):
+    client, _, session = ctx
+    now = [1000.0]
+    monkeypatch.setattr("mintage.admin.email_api.time.monotonic", lambda: now[0])
+    state = connect(client, session)
+    now[0] += 601
+    r = client.get(f"/admin/google/callback?state={state}&code=c")
+    assert r.headers["location"].endswith("error=failed")
+    assert google.exchanged == []
+
+
+def test_pkce_challenge_is_s256_of_the_verifier(ctx, google):
+    client, _, session = ctx
+    url = client.post("/admin/api/email/connect", headers=h(session)).json()["url"]
+    q = parse_qs(urlparse(url).query)
+    client.get(f"/admin/google/callback?state={q['state'][0]}&code=c")
+    verifier = google.exchanged[0]["verifier"]
+    expected = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(
+        b"=").decode()
+    assert q["cc"][0] == expected
+
+
+def test_userinfo_failure_revokes_the_grant(ctx, google):
+    client, _, session = ctx
+
+    def fail(token):
+        raise GoogleError("userinfo_failed", 401)
+
+    google.userinfo_email = fail
+    state = connect(client, session)
+    r = client.get(f"/admin/google/callback?state={state}&code=c")
+    assert r.headers["location"].endswith("error=failed")
+    assert google.revoked_tokens == ["rt-new"]
+    assert client.get("/admin/api/email").json()["accounts"] == []
+
+
+def test_reconnect_replaces_token_without_revoking_the_old_one(ctx, google, engine, cipher,
+                                                               account):
+    client, _, session = ctx
+    with engine.begin() as c:
+        email_repo.set_status(c, account, "needs_reconnect", "invalid_grant")
+    google.email = "A@Example.com"
+    state = connect(client, session)
+    assert client.get(f"/admin/google/callback?state={state}&code=c").headers[
+        "location"].endswith("connected=1")
+    accounts = client.get("/admin/api/email").json()["accounts"]
+    assert [(a["id"], a["status"]) for a in accounts] == [(account, "ok")]
+    with engine.connect() as c:
+        assert cipher.decrypt(email_repo.get_active(c, account)["refresh_token_enc"]) == "rt-new"
+    assert google.revoked_tokens == []  # revoking rt-a would also kill rt-new (same grant)
+
+
+def test_failed_revoke_of_a_refused_grant_is_logged(ctx, google, caplog):
+    client, _, session = ctx
+    google.grant["scope"] = "openid email"
+    google.revoke = lambda token: False
+    state = connect(client, session)
+    with caplog.at_level("WARNING", logger="mintage.admin"):
+        client.get(f"/admin/google/callback?state={state}&code=c")
+    assert any(getattr(r, "reason", None) == "revoke_failed" for r in caplog.records)
