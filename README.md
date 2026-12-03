@@ -68,7 +68,7 @@ Email is off unless you set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 2. **OAuth consent screen**: User type External; add your address as a test user while setting it up; add the scope `.../auth/gmail.readonly`.
 3. **Publish the app** (Publishing status → In production). In Testing status Google expires refresh tokens after 7 days, so Gmail would disconnect every week. A personal app doesn't need Google's verification. When connecting, Google shows a "Google hasn't verified this app" screen: choose Advanced → continue.
 4. **Credentials** → Create OAuth client ID → Web application; authorized redirect URI `BASE_URL/admin/google/callback`.
-5. Put the client ID and secret in `.env` as `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, restart, and use **Settings → Email → Connect Gmail** for each account. Tick only the read-only Gmail permission.
+5. Put the client ID and secret in `.env` as `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, restart, and use **Settings → Email → Connect Gmail** for each account. On Google's consent screen the Gmail permission (*View your email messages and settings*) starts unticked: tick it, and nothing else. Without it Google grants only sign-in, and Mintage refuses the connection and hands the grant back.
 
 ## Tools
 
@@ -107,7 +107,7 @@ So new transactions usually appear within a few hours of posting; balances are a
 
 - **Backups.** Back up the whole `./data` directory and your `TOKEN_ENCRYPTION_KEY`. Without the key, the stored Plaid tokens cannot be decrypted.
 - **Rotating keys.** Rotating `TOKEN_ENCRYPTION_KEY` makes stored tokens unreadable, so every bank must be re-linked (and on the Trial plan that costs Items). Rotating `JWT_SIGNING_KEY` simply signs Claude out; reconnect the connector.
-- **Logs.** The server writes JSON log lines to stdout: `docker compose logs -f mintage`.
+- **Logs.** The server writes JSON log lines to stdout: `docker compose logs -f mintage`. Lines carry event names, record ids and error codes only: never request URLs, Gmail search text, mail content or tokens. Extra fields are dropped unless allowlisted, and HTTP client libraries are held at `WARNING` whatever `LOG_LEVEL` says, because their request lines include full URLs.
 - **Sync schedule.** `SYNC_INTERVAL_HOURS` sets the hours between scheduled syncs (default 6, `0` disables the scheduler). Webhooks trigger syncs in between.
 - **Database copies for backups.** Copying a live SQLite file can capture a mismatched set of files, so Mintage writes a consistent copy every day to `data/backups/mintage-YYYY-MM-DD.db` (owner-only, newest `BACKUP_KEEP` kept, default 7) at `BACKUP_TIME_UTC` (default `09:45`; empty disables it). Point your backup tool at the data folder and schedule it after that time. To restore: stop the container, copy the newest file over `data/mintage.db` (delete any `mintage.db-wal`/`-shm` next to it), and start it again. Keep `TOKEN_ENCRYPTION_KEY` with your backups: the bank tokens inside are encrypted with it.
 - **Database.** By default Mintage uses SQLite in `DATA_DIR`. `DATABASE_URL` is optional and Postgres-ready, but the driver is not bundled: install it yourself (for example `pip install "psycopg[binary]"`) and set `DATABASE_URL=postgresql+psycopg://user:password@host:5432/mintage`.
