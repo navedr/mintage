@@ -1,8 +1,9 @@
 # Copy to your host as docker-compose.yml next to a .env file (see .env.example).
 # First run: create the data dir owned by the container user BEFORE `docker compose up`,
-#   mkdir -p data && sudo chown 1000:1000 data && chmod 700 data
-# otherwise Docker creates it root-owned and the app cannot write its database.
+#   mkdir -p data logs && sudo chown 1000:1000 data logs && chmod 700 data logs
+# otherwise Docker creates them root-owned and the app cannot write to them.
 # Data lives in ./data (bind mount). Back up ./data AND your TOKEN_ENCRYPTION_KEY.
+# Logs also go to ./logs (rotating, at most about 60 MB) so they survive redeploys.
 services:
   mintage:
     # Replace OWNER with the GitHub user/org that publishes the image (lowercase).
@@ -12,6 +13,7 @@ services:
     env_file: .env
     environment:
       DATA_DIR: /app/data
+      LOG_DIR: /app/logs
       # The app trusts X-Forwarded-* headers only from these peer IPs. With a published
       # Docker port, requests reach the container from the bridge gateway, not 127.0.0.1,
       # so the default would ignore the proxy headers. "*" is safe ONLY because the port
@@ -24,6 +26,7 @@ services:
       - "127.0.0.1:8095:8000"   # put a TLS reverse proxy / tunnel in front
     volumes:
       - ./data:/app/data
+      - ./logs:/app/logs
     read_only: true
     tmpfs:
       - /tmp

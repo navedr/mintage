@@ -9,7 +9,7 @@ from mintage.logging_setup import configure_logging
 
 
 def main() -> None:
-    configure_logging(os.environ.get("LOG_LEVEL", "INFO"))
+    configure_logging(os.environ.get("LOG_LEVEL", "INFO"), os.environ.get("LOG_DIR") or None)
     try:
         settings = load_settings()
     except ConfigError as exc:
