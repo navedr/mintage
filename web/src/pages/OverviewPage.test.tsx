@@ -111,7 +111,7 @@ describe("OverviewPage", () => {
       .toHaveAttribute("href", "/spending/FOOD_AND_DRINK");
     expect(within(spending).getByRole("link", { name: /Everything else/ }))
       .toHaveAttribute("href", "/spending");
-    expect(within(spending).getByRole("link", { name: "Trader Joe's" }))
+    expect(within(spending).getByRole("link", { name: /Trader Joe's.*3 transactions.*\$310\.00/ }))
       .toHaveAttribute("href", "/merchants/Trader%20Joe's");
     expect(screen.getByText("3 transactions")).toBeInTheDocument();
 
