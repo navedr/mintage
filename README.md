@@ -70,6 +70,17 @@ Email is off unless you set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 4. **Credentials** → Create OAuth client ID → Web application; authorized redirect URI `BASE_URL/admin/google/callback`.
 5. Put the client ID and secret in `.env` as `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, restart, and use **Settings → Email → Connect Gmail** for each account. On Google's consent screen the Gmail permission (*View your email messages and settings*) starts unticked: tick it, and nothing else. Without it Google grants only sign-in, and Mintage refuses the connection and hands the grant back.
 
+### How email access works
+
+- **Live, nothing stored.** Every tool call goes to the Gmail API at that moment. Mintage keeps no copy of messages, metadata or attachments, and access tokens live only in memory.
+- **Every account at once.** A search runs on every connected account that isn't hidden, in parallel, and the results are merged newest first. Pass `account` (an address) to search just one. If one account fails, the others still answer and `warning` says which one is missing.
+- **Gmail search syntax.** `query` is passed to Gmail as is, so `from:`, `subject:`, `has:attachment`, `newer_than:30d`, `"exact phrase"`, `OR` and `-category:promotions` all work. Spam and Trash are not searched. Each call returns up to `limit` messages (default 20, max 50); pass `next_cursor` back as `cursor` with the same query for the next page. A broad query (a brand name, say) can be crowded with newsletters, so narrow it with a sender, a phrase or an order number, or page through the results.
+- **Ids.** Message ids look like `3:18c2f0a1b` (Mintage's account number, then Gmail's id). `read_email` and `read_thread` take any id from a search, and `read_attachment` takes an `attachment_id` from `read_email`.
+- **Size limits.** `read_email` returns up to 20,000 characters of body per call (use `offset` = `next_offset` for more), and HTML-only mail is converted to text. `read_thread` returns the last 50 messages with 5,000 characters each. `read_attachment` reads PDFs (up to 30 pages) and text, CSV or HTML files up to 15 MB; other types return no text.
+- **Hidden text.** Text that an HTML email hides from a person (inline `display:none`, zero-size or transparent text, the `hidden` attribute) is left out, and the result says `hidden_text_removed: true`.
+- **When an account breaks.** If Google stops accepting an account's token (password change, revoked access), that account is marked *Needs reconnecting* in Settings → Email, tools warn about it, and **Reconnect** fixes it. **Hide from Claude** leaves an account connected but invisible to every tool. **Remove** revokes Mintage's access at Google and deletes the stored token.
+- **New tools in an open chat.** Clients load a connector's tool list when a conversation starts. After you enable email, start a new conversation (or reconnect the connector) to see the email tools.
+
 ## Tools
 
 | Tool | What it does |
@@ -84,11 +95,11 @@ Email is off unless you set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 | `net_worth_history` | Daily net worth for 3 months, 1 year or 2 years. Before the first balance snapshot, cash minus debts is estimated from transactions (flagged as estimated); investments have no history before it. |
 | `recurring_charges` | Subscriptions and bills detected from the last 25 months (weekly to yearly, amounts within ±20%), with monthly cost, next expected date and price changes; optionally regular income and stopped charges. Follows your spending rules. |
 | `unusual_activity` | Charges in the last 30 days worth a look: large for that merchant, a new merchant, a possible duplicate, or a recurring price increase. Items dismissed in the admin app are left out by default. |
-| `search_email` | Search connected Gmail accounts with Gmail search syntax; newest first, with a cursor for more. |
-| `read_email` | One message's headers, plain-text body and attachment list. |
-| `read_thread` | A whole conversation, oldest first. |
+| `search_email` | Search connected Gmail accounts with Gmail search syntax: sender, subject, date and snippet, newest first across accounts, up to 50 per page with a cursor for more. |
+| `read_email` | One message's headers, labels, plain-text body (20,000 characters per call, with `offset` for more) and attachment list. |
+| `read_thread` | A whole conversation, oldest first: the last 50 messages, 5,000 characters of body each. |
 | `list_labels` | Labels with unread and total counts per account. |
-| `read_attachment` | Text of a PDF (up to 30 pages) or text attachment. |
+| `read_attachment` | Text of a PDF (up to 30 pages) or a text, CSV or HTML attachment, up to 15 MB, with `offset` for long text. |
 
 **Sign convention.** Transaction amounts are signed from your point of view: money coming in is positive (`+120.00`), money going out is negative (`-45.30`). Totals in `spending_summary` and holdings values are reported as positive amounts.
 
