@@ -5,6 +5,9 @@ import logging
 
 from mintage.clock import iso, utcnow
 
+# Libraries whose INFO/DEBUG lines carry full request URLs: Gmail search queries, message ids,
+# OAuth codes. Kept at WARNING whatever LOG_LEVEL says.
+QUIET_LOGGERS = ("httpx", "httpcore")
 SAFE_EXTRAS = ("event", "item_id", "trigger", "status", "error_code", "reason", "count",
                "email_account_id")
 
@@ -31,3 +34,5 @@ def configure_logging(level: str = "INFO") -> None:
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(level)
+    for name in QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
