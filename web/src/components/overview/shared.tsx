@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from "react";
+import { Link } from "react-router";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -61,7 +62,10 @@ export function Figure({ text, className }: { text: string; className?: string }
   );
 }
 
-export type BarItem = { key: string; label: ReactNode; cents: number; detail?: ReactNode; rest?: boolean };
+/** `href` makes the whole row (label, amount and bar) one link. */
+export type BarItem = {
+  key: string; label: ReactNode; cents: number; detail?: ReactNode; rest?: boolean; href?: string;
+};
 
 /** Ranked horizontal bars drawn with plain boxes: label and amount on one line, bar beneath. */
 export function RankedBars({ items, currency, color, label }: {
@@ -70,22 +74,39 @@ export function RankedBars({ items, currency, color, label }: {
   const max = Math.max(1, ...items.map((i) => i.cents));
   return (
     <ul aria-label={label} className="divide-y border-y">
-      {items.map((i) => (
-        <li key={i.key} className="py-2.5">
-          <div className="flex items-baseline justify-between gap-4">
-            <span className={cn("min-w-0 truncate", i.rest && "text-muted-ink")}>{i.label}</span>
-            <span className="figures shrink-0 whitespace-nowrap">{money(i.cents, currency)}</span>
-          </div>
-          {i.detail && <div className="text-sm text-muted-ink">{i.detail}</div>}
-          <div aria-hidden className="mt-1.5 h-1.5 rounded-full bg-wash">
-            <div className="h-full rounded-full"
-                 style={{
-                   width: `${Math.max(0.5, (i.cents / max) * 100)}%`,
-                   background: i.rest ? "var(--hairline-strong)" : color,
-                 }} />
-          </div>
-        </li>
-      ))}
+      {items.map((i) => {
+        const row = (
+          <>
+            <div className="flex items-baseline justify-between gap-4">
+              <span className={cn("min-w-0 truncate", i.rest && "text-muted-ink",
+                                  i.href && "underline-offset-[3px] group-hover:underline")}>
+                {i.label}
+              </span>
+              <span className="figures shrink-0 whitespace-nowrap">{money(i.cents, currency)}</span>
+            </div>
+            {i.detail && <div className="text-sm text-muted-ink">{i.detail}</div>}
+            <div aria-hidden className="mt-1.5 h-1.5 rounded-full bg-wash">
+              <div className="h-full rounded-full"
+                   style={{
+                     width: `${Math.max(0.5, (i.cents / max) * 100)}%`,
+                     background: i.rest ? "var(--hairline-strong)" : color,
+                   }} />
+            </div>
+          </>
+        );
+        return (
+          <li key={i.key}>
+            {i.href ? (
+              <Link to={i.href}
+                    className="group block py-2.5 outline-offset-2 hover:bg-wash/60 focus-visible:outline-2">
+                {row}
+              </Link>
+            ) : (
+              <div className="py-2.5">{row}</div>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

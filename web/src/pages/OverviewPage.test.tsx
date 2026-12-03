@@ -84,6 +84,15 @@ const figure = (text: string) => (_: string, el: Element | null) =>
 afterEach(() => vi.restoreAllMocks());
 
 describe("OverviewPage", () => {
+  it("spending rows link to their category for the chosen period", async () => {
+    renderPage(overview, "/dashboard?period=12m");
+    const spending = await screen.findByRole("region", { name: "Spending breakdown" });
+    expect(await within(spending).findByRole("link", { name: /Food and drink.*\$520\.00/ }))
+      .toHaveAttribute("href", "/spending/FOOD_AND_DRINK?period=12m");
+    expect(within(spending).getByRole("link", { name: /Everything else/ }))
+      .toHaveAttribute("href", "/spending?period=12m");
+  });
+
   it("renders every panel from the dashboard", async () => {
     const dash = renderPage();
     const cash = await screen.findByRole("region", { name: "Cash flow" });
@@ -98,8 +107,10 @@ describe("OverviewPage", () => {
     expect(dash).toHaveBeenCalledWith(expect.objectContaining({ start: expect.any(String) }));
 
     const spending = screen.getByRole("region", { name: "Spending breakdown" });
-    expect(within(spending).getByText("Food and drink")).toBeInTheDocument();
-    expect(within(spending).getByText("Everything else")).toBeInTheDocument();
+    expect(within(spending).getByRole("link", { name: /Food and drink/ }))
+      .toHaveAttribute("href", "/spending/FOOD_AND_DRINK");
+    expect(within(spending).getByRole("link", { name: /Everything else/ }))
+      .toHaveAttribute("href", "/spending");
     expect(within(spending).getByRole("link", { name: "Trader Joe's" }))
       .toHaveAttribute("href", "/merchants/Trader%20Joe's");
     expect(screen.getByText("3 transactions")).toBeInTheDocument();

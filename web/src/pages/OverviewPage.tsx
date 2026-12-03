@@ -67,7 +67,7 @@ export function OverviewPage() {
         <NetWorthPanel />
         <CashFlowPanel block={main} periodStart={start} />
         <WorthALookPanel />
-        <SpendingPanel block={main} />
+        <SpendingPanel block={main} period={period} />
         <AccountsPanel block={main} period={period} />
         <BalancesPanel balances={d.balances} />
         <PortfolioPanel portfolio={d.portfolio} />

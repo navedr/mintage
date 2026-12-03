@@ -1,9 +1,10 @@
 import { MerchantLink } from "@/components/MerchantLink";
 import { humanize, money, plural } from "@/lib/format";
+import { withPeriod, type PeriodKey } from "@/lib/period";
 import type { CurrencyBlock } from "@/lib/types";
 import { Empty, Panel, RankedBars, type BarItem } from "./shared";
 
-export function SpendingPanel({ block }: { block?: CurrencyBlock }) {
+export function SpendingPanel({ block, period }: { block?: CurrencyBlock; period: PeriodKey }) {
   const groups = block?.categories.groups ?? [];
   const other = block?.categories.other_cents ?? 0;
   if (!block || (groups.length === 0 && other <= 0)) {
@@ -13,8 +14,15 @@ export function SpendingPanel({ block }: { block?: CurrencyBlock }) {
       </Panel>
     );
   }
-  const items: BarItem[] = groups.map((g) => ({ key: g.key, label: humanize(g.key), cents: g.total_cents }));
-  if (other > 0) items.push({ key: "__rest", label: "Everything else", cents: other, rest: true });
+  const items: BarItem[] = groups.map((g) => ({
+    key: g.key, label: humanize(g.key), cents: g.total_cents,
+    href: withPeriod(`/spending/${encodeURIComponent(g.key)}`, period),
+  }));
+  // "Everything else" has no page of its own: the Spending page lists every category.
+  if (other > 0) {
+    items.push({ key: "__rest", label: "Everything else", cents: other, rest: true,
+                 href: withPeriod("/spending", period) });
+  }
 
   return (
     <Panel id="spending" title="Spending breakdown">
