@@ -1,20 +1,23 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { lazy } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { Toaster } from "@/components/ui/sonner";
 import { Layout } from "@/components/Layout";
-import { AccountsPage } from "@/pages/AccountsPage";
-import { EmailPage } from "@/pages/EmailPage";
-import { BanksPage } from "@/pages/BanksPage";
-import { CategoryPage } from "@/pages/CategoryPage";
-import { HistoryPage } from "@/pages/HistoryPage";
-import { InvestmentsPage } from "@/pages/InvestmentsPage";
 import { LoginPage } from "@/pages/LoginPage";
-import { MerchantPage } from "@/pages/MerchantPage";
-import { OverviewPage } from "@/pages/OverviewPage";
-import { RecurringPage } from "@/pages/RecurringPage";
-import { SettingsPage } from "@/pages/SettingsPage";
-import { SpendingPage } from "@/pages/SpendingPage";
-import { TransactionsPage } from "@/pages/TransactionsPage";
+
+// One chunk per page, so a visit downloads only the page it shows.
+const OverviewPage = lazy(() => import("@/pages/OverviewPage").then((m) => ({ default: m.OverviewPage })));
+const SpendingPage = lazy(() => import("@/pages/SpendingPage").then((m) => ({ default: m.SpendingPage })));
+const CategoryPage = lazy(() => import("@/pages/CategoryPage").then((m) => ({ default: m.CategoryPage })));
+const RecurringPage = lazy(() => import("@/pages/RecurringPage").then((m) => ({ default: m.RecurringPage })));
+const InvestmentsPage = lazy(() => import("@/pages/InvestmentsPage").then((m) => ({ default: m.InvestmentsPage })));
+const MerchantPage = lazy(() => import("@/pages/MerchantPage").then((m) => ({ default: m.MerchantPage })));
+const TransactionsPage = lazy(() => import("@/pages/TransactionsPage").then((m) => ({ default: m.TransactionsPage })));
+const BanksPage = lazy(() => import("@/pages/BanksPage").then((m) => ({ default: m.BanksPage })));
+const AccountsPage = lazy(() => import("@/pages/AccountsPage").then((m) => ({ default: m.AccountsPage })));
+const EmailPage = lazy(() => import("@/pages/EmailPage").then((m) => ({ default: m.EmailPage })));
+const HistoryPage = lazy(() => import("@/pages/HistoryPage").then((m) => ({ default: m.HistoryPage })));
+const SettingsPage = lazy(() => import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true } },

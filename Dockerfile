@@ -3,7 +3,8 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
-RUN npx vitest run && npx tsc -b && npx vite build --outDir /web/dist --emptyOutDir
+RUN npx vitest run && npx tsc -b && npx vite build --outDir /web/dist --emptyOutDir \
+    && node scripts/bundle-size.mjs /web/dist
 
 FROM python:3.12-slim
 

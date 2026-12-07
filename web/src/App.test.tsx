@@ -29,9 +29,9 @@ describe("insights routes", () => {
     ["/investments", "Investments"],
     ["/spending/FOOD_AND_DRINK", "Food and drink"],
     ["/merchants/Trader%20Joe's%20%2F%20Caf%C3%A9%20%232", "Trader Joe's / Café #2"],
-  ])("%s renders its page inside the layout", (url, title) => {
+  ])("%s renders its page inside the layout", async (url, title) => {
     renderAt(url);
-    expect(screen.getByRole("heading", { level: 1, name: title })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: title })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Sidebar" })).toBeInTheDocument();
   });
 });

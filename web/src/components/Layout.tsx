@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, Suspense, useId, useState } from "react";
 import {
   ChartArea, Landmark, ListChecks, LogOut, Mail, Menu, PieChart, Receipt, Repeat, SlidersHorizontal,
   TrendingUp, Wallet, X,
@@ -150,7 +150,9 @@ export function Layout() {
 
       <main className="min-w-0 px-4 py-8 md:px-12 md:py-12">
         <div className="max-w-[1100px]">
-          <Outlet />
+          <Suspense fallback={<p className="text-muted-ink">Loading…</p>}>
+            <Outlet />
+          </Suspense>
         </div>
       </main>
     </div>

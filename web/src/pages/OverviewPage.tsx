@@ -1,11 +1,10 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { lazy, Suspense } from "react";
 import { Link } from "react-router";
 import { LoadState, PageHeader } from "@/components/Layout";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import { AccountsPanel } from "@/components/overview/AccountsPanel";
 import { BalancesPanel } from "@/components/overview/BalancesPanel";
-import { CashFlowPanel } from "@/components/overview/CashFlowPanel";
-import { NetWorthPanel } from "@/components/overview/NetWorthPanel";
 import { PortfolioPanel } from "@/components/overview/PortfolioPanel";
 import { CurrencyNote } from "@/components/overview/shared";
 import { SpendingPanel } from "@/components/overview/SpendingPanel";
@@ -14,6 +13,16 @@ import { useOverview } from "@/hooks/useAdmin";
 import { usePeriodParam } from "@/hooks/usePeriod";
 import { api } from "@/lib/api";
 import { shortDate } from "@/lib/format";
+
+// The two chart panels load recharts after the rest of the Overview has rendered.
+const NetWorthPanel = lazy(() =>
+  import("@/components/overview/NetWorthPanel").then((m) => ({ default: m.NetWorthPanel })));
+const CashFlowPanel = lazy(() =>
+  import("@/components/overview/CashFlowPanel").then((m) => ({ default: m.CashFlowPanel })));
+
+function ChartLoading() {
+  return <p className="text-muted-ink">Loading chart…</p>;
+}
 
 const link = "text-treasury underline underline-offset-4";
 
@@ -64,8 +73,8 @@ export function OverviewPage() {
       {header}
       <CurrencyNote others={rest.map((c) => c.currency)} className="-mt-5 mb-8" />
       <div className="space-y-16">
-        <NetWorthPanel />
-        <CashFlowPanel block={main} periodStart={start} />
+        <Suspense fallback={<ChartLoading />}><NetWorthPanel /></Suspense>
+        <Suspense fallback={<ChartLoading />}><CashFlowPanel block={main} periodStart={start} /></Suspense>
         <WorthALookPanel />
         <SpendingPanel block={main} period={period} />
         <AccountsPanel block={main} period={period} />
