@@ -148,7 +148,10 @@ def handle_event(payload: dict, *, engine: Engine, sync, executor,
         status = ITEM_STATUS[code]
         with engine.begin() as conn:
             repo.set_item_status(conn, item.id, status, None if status == "ok" else code)
-        _notify(on_status)
+        if status != "ok":
+            # A repair is judged after its sync (SyncEngine.on_finished), on fresh data: now the
+            # old failed runs would read as a new "isn't syncing" problem.
+            _notify(on_status)
         if code == "LOGIN_REPAIRED":
             executor.submit(sync.sync_item, item.id, "webhook")
         return "status"

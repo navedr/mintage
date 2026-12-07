@@ -230,3 +230,31 @@ def test_evaluation_requests_are_coalesced_and_failures_contained(engine, cipher
     fn(*args)  # logged, not raised
     notifier.request_evaluation()
     assert len(held.jobs) == 1
+
+
+def test_login_repaired_does_not_alert_on_stale_failures_before_the_repair_sync(
+        engine, cipher, item, notify):
+    from mintage.webhook import handle_event
+    from tests.fakes import InlineExecutor, RecordingSync
+
+    notifier, sender = notify
+    add_device(engine, cipher)
+    add_txns(engine, item)
+    with engine.begin() as c:
+        for _ in range(2):
+            repo.record_sync_run(c, item_id=item, trigger="schedule", started_at=SYNCED,
+                                 finished_at=SYNCED, error_code="ITEM_LOGIN_REQUIRED")
+    set_status(engine, item, "login_required")
+    notifier.evaluate()
+    assert sender.titles == ["Test Bank needs you to log in again"]
+    calls = []
+    handle_event({"webhook_type": "ITEM", "webhook_code": "LOGIN_REPAIRED", "item_id": "item-1"},
+                 engine=engine, sync=RecordingSync(), executor=InlineExecutor(),
+                 on_status=lambda: calls.append(1))
+    assert calls == []  # no check before the repair sync has run
+    assert len(sender.sent) == 1
+    with engine.begin() as c:  # the repair sync succeeds
+        repo.record_sync_run(c, item_id=item, trigger="webhook", started_at=SYNCED,
+                             finished_at=SYNCED)
+    notifier.evaluate()
+    assert len(sender.sent) == 1 and sent(engine) == {}
