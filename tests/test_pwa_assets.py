@@ -23,7 +23,8 @@ def test_icons_are_committed(name, size):
 def test_index_html_links_the_manifest_and_icons():
     html = (ROOT / "web" / "index.html").read_text()
     for needle in ('rel="manifest" href="%BASE_URL%manifest.webmanifest"',
-                   'rel="apple-touch-icon" href="%BASE_URL%assets/icons-v1/apple-touch-icon-180x180.png"',
+                   'rel="apple-touch-icon" '
+                   'href="%BASE_URL%assets/icons-v1/apple-touch-icon-180x180.png"',
                    '<meta name="theme-color" content="#f4f7f2"',
                    '<meta name="apple-mobile-web-app-capable" content="yes"'):
         assert needle in html, needle
