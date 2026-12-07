@@ -9,13 +9,13 @@ from pathlib import Path
 from mintage.clock import iso, utcnow
 
 # Libraries whose INFO/DEBUG lines carry full request URLs: Gmail search queries, message ids,
-# OAuth codes. Kept at WARNING whatever LOG_LEVEL says.
-QUIET_LOGGERS = ("httpx", "httpcore")
+# OAuth codes, push endpoints. Kept at WARNING whatever LOG_LEVEL says.
+QUIET_LOGGERS = ("httpx", "httpcore", "urllib3", "requests", "pywebpush")
 LOG_FILE = "mintage.log"
 LOG_FILE_BYTES = 10 * 1024 * 1024
 LOG_FILE_BACKUPS = 5  # mintage.log plus mintage.log.1-5: at most about 60 MB
 SAFE_EXTRAS = ("event", "item_id", "trigger", "status", "error_code", "reason", "count",
-               "email_account_id")
+               "email_account_id", "push_device_id")
 
 
 class JsonFormatter(logging.Formatter):
