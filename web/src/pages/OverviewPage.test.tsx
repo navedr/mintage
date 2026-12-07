@@ -6,6 +6,17 @@ import * as apiModule from "@/lib/api";
 import type { Dashboard, Overview } from "@/lib/types";
 import { OverviewPage } from "./OverviewPage";
 
+const chart = vi.hoisted(() => ({ fail: false }));
+vi.mock("@/components/overview/NetWorthPanel", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/components/overview/NetWorthPanel")>();
+  return {
+    NetWorthPanel: () => {
+      if (chart.fail) throw new TypeError("Failed to fetch dynamically imported module");
+      return <real.NetWorthPanel />;
+    },
+  };
+});
+
 const overview: Overview = {
   plaid_env: "sandbox", slots_used: 1, slots_cap: 10, runs: [],
   items: [{ id: 1, institution: "Chase", status: "ok", error_code: null, last_success_at: null,
@@ -81,7 +92,10 @@ function renderPage(ov: Overview = overview, url = "/dashboard") {
 const figure = (text: string) => (_: string, el: Element | null) =>
   el?.tagName === "DD" && el.textContent === text;
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  chart.fail = false;
+  vi.restoreAllMocks();
+});
 
 describe("OverviewPage", () => {
   it("spending rows link to their category for the chosen period", async () => {
@@ -140,6 +154,17 @@ describe("OverviewPage", () => {
     expect(await screen.findByText("Nothing unusual in the last 30 days.")).toBeInTheDocument();
     const names = screen.getAllByRole("region").map((r) => r.getAttribute("aria-labelledby"));
     expect(names.slice(0, 4)).toEqual(["net-worth", "cash-flow", "worth-a-look", "spending"]);
+  });
+
+  it("offers a reload when a chart panel fails to load, and shows the rest", async () => {
+    chart.fail = true;
+    vi.spyOn(console, "error").mockImplementation(() => undefined); // React reports the throw
+    renderPage();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Mintage was updated.");
+    expect(within(alert).getByRole("button", { name: "Reload" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Cash flow" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Balances now" })).toBeInTheDocument();
   });
 
   it("points to Banks when no bank is linked", async () => {

@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { NavLink, Outlet, useLocation } from "react-router";
+import { ReloadBoundary } from "@/components/ReloadBoundary";
 import { ThemeSwitch } from "@/components/ThemeSwitch";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -134,6 +135,7 @@ function PhoneBar() {
 }
 
 export function Layout() {
+  const { pathname } = useLocation();
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[15rem_1fr]">
       <PhoneBar />
@@ -151,9 +153,12 @@ export function Layout() {
 
       <main className="min-w-0 px-4 py-8 md:px-12 md:py-12">
         <div className="max-w-[1100px]">
-          <Suspense fallback={<p className="text-muted-ink">Loading…</p>}>
-            <Outlet />
-          </Suspense>
+          {/* Keyed by page, so going to another page clears a failed load. */}
+          <ReloadBoundary key={pathname}>
+            <Suspense fallback={<p className="text-muted-ink">Loading…</p>}>
+              <Outlet />
+            </Suspense>
+          </ReloadBoundary>
         </div>
       </main>
     </div>

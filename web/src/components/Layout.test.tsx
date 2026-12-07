@@ -1,8 +1,12 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Layout, PageHeader } from "./Layout";
+
+function Broken(): never {
+  throw new TypeError("Failed to fetch dynamically imported module");
+}
 
 function renderAt(url: string) {
   render(
@@ -11,6 +15,7 @@ function renderAt(url: string) {
         <Route element={<Layout />}>
           <Route path="dashboard" element={<p>overview body</p>} />
           <Route path="spending" element={<p>spending body</p>} />
+          <Route path="broken" element={<Broken />} />
           <Route path="settings">
             <Route path="rules" element={<p>rules body</p>} />
           </Route>
@@ -122,5 +127,37 @@ describe("Layout phone drawer", () => {
     await userEvent.click(screen.getByRole("button", { name: "Menu" }));
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("link", { name: "Overview" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("Layout reload boundary", () => {
+  it("offers a reload instead of a blank app when a page fails to load", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined); // React reports the throw
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    try {
+      renderAt("/broken");
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("Mintage was updated.");
+      expect(screen.getByRole("navigation", { name: "Sidebar" })).toBeInTheDocument();
+      await userEvent.click(within(alert).getByRole("button", { name: "Reload" }));
+      expect(reload).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("clears the error when another page is opened", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      renderAt("/broken");
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      await userEvent.click(screen.getAllByRole("link", { name: "Spending" })[0]);
+      expect(screen.getByText("spending body")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

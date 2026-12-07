@@ -3,6 +3,7 @@ import { lazy, Suspense } from "react";
 import { Link } from "react-router";
 import { LoadState, PageHeader } from "@/components/Layout";
 import { PeriodPicker } from "@/components/PeriodPicker";
+import { ReloadBoundary } from "@/components/ReloadBoundary";
 import { AccountsPanel } from "@/components/overview/AccountsPanel";
 import { BalancesPanel } from "@/components/overview/BalancesPanel";
 import { PortfolioPanel } from "@/components/overview/PortfolioPanel";
@@ -73,8 +74,12 @@ export function OverviewPage() {
       {header}
       <CurrencyNote others={rest.map((c) => c.currency)} className="-mt-5 mb-8" />
       <div className="space-y-16">
-        <Suspense fallback={<ChartLoading />}><NetWorthPanel /></Suspense>
-        <Suspense fallback={<ChartLoading />}><CashFlowPanel block={main} periodStart={start} /></Suspense>
+        <ReloadBoundary>
+          <Suspense fallback={<ChartLoading />}><NetWorthPanel /></Suspense>
+        </ReloadBoundary>
+        <ReloadBoundary>
+          <Suspense fallback={<ChartLoading />}><CashFlowPanel block={main} periodStart={start} /></Suspense>
+        </ReloadBoundary>
         <WorthALookPanel />
         <SpendingPanel block={main} period={period} />
         <AccountsPanel block={main} period={period} />
