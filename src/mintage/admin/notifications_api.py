@@ -49,10 +49,12 @@ def _types(value: object) -> list[str] | None:
     return [t for t in notify_repo.TYPES if t in value]
 
 
-def device_json(row) -> dict:
+def device_json(row, session_id: int | None) -> dict:
+    """`current`: subscribed by the session asking, i.e. this browser."""
     return {"id": row["id"], "name": row["name"], "types": notify_repo.device_types(row),
             "created_at": row["created_at"], "last_success_at": row["last_success_at"],
-            "failures": row["failures"], "disabled_reason": row["disabled_reason"]}
+            "failures": row["failures"], "disabled_reason": row["disabled_reason"],
+            "current": session_id is not None and row["session_id"] == session_id}
 
 
 def _account_exists(conn: Connection, account_id: str) -> bool:
@@ -75,7 +77,7 @@ def register_notifications_api(mcp: FastMCP, deps: AdminDeps) -> None:
         if deps.push is None:
             return JSONResponse({"enabled": False})
         with deps.engine.connect() as conn:
-            devices = [device_json(r) for r in notify_repo.list_devices(conn)]
+            devices = [device_json(r, guard.id) for r in notify_repo.list_devices(conn)]
         return JSONResponse({"enabled": True, "public_key": deps.settings.vapid_public_key,
                              "this_session_remembered": guard.remembered, "devices": devices})
 

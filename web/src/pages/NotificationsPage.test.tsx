@@ -10,8 +10,6 @@ import { NotificationsPage } from "./NotificationsPage";
 
 vi.mock("@/lib/push", () => ({
   pushSupport: vi.fn(),
-  savedDeviceId: vi.fn(),
-  saveDeviceId: vi.fn(),
   subscribeThisDevice: vi.fn(),
   unsubscribeThisDevice: vi.fn(),
   PushPermissionError: class extends Error {},
@@ -52,7 +50,6 @@ function renderWith(status: NotificationsStatus) {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(push.pushSupport).mockReturnValue("ok");
-  vi.mocked(push.savedDeviceId).mockReturnValue(null);
   vi.mocked(push.unsubscribeThisDevice).mockResolvedValue(undefined);
 });
 afterEach(() => vi.restoreAllMocks());
@@ -80,7 +77,7 @@ describe("NotificationsPage", () => {
     const save = vi.spyOn(apiModule.api, "saveNotifySettings").mockResolvedValue(SETTINGS);
     renderWith(ON);
     await userEvent.click(await screen.findByRole("button", { name: "Enable on this device" }));
-    await waitFor(() => expect(push.saveDeviceId).toHaveBeenCalledWith(7));
+    await waitFor(() => expect(add).toHaveBeenCalled());
     expect(push.subscribeThisDevice).toHaveBeenCalledWith("BPUB");
     expect(add).toHaveBeenCalledWith(
       { endpoint: "https://fcm.googleapis.com/x", keys: { p256dh: "p", auth: "a" } },
@@ -89,14 +86,26 @@ describe("NotificationsPage", () => {
   });
 
   it("shows this device's types and sends a test", async () => {
-    vi.mocked(push.savedDeviceId).mockReturnValue(7);
     const test = vi.spyOn(apiModule.api, "testPushDevice").mockResolvedValue({ queued: true });
     renderWith({ ...ON, devices: [{ id: 7, name: "iPhone · Safari", types: ["alerts"],
-      created_at: DAY, last_success_at: null, failures: 0, disabled_reason: null }] });
+      created_at: DAY, last_success_at: null, failures: 0, disabled_reason: null, current: true }] });
     await userEvent.click(await screen.findByRole("button", { name: "Send a test" }));
     await waitFor(() => expect(test).toHaveBeenCalledWith(7));
     expect(screen.getByRole("switch", { name: "This device: Unusual charges" })).toBeChecked();
     expect(screen.getByRole("switch", { name: "This device: Upcoming bills" })).not.toBeChecked();
+  });
+
+  it("treats only the device the server marks current as this device", async () => {
+    const other = { name: "Mac · Safari", types: ["alerts" as const], created_at: DAY,
+      last_success_at: null, failures: 0, disabled_reason: null };
+    const { unmount } = renderWith({ ...ON, devices: [{ id: 7, ...other, current: false }] });
+    expect(await screen.findByRole("button", { name: "Enable on this device" })).toBeInTheDocument();
+    expect(screen.queryByText("Notifications are on for this device.")).toBeNull();
+    unmount();
+    renderWith({ ...ON, devices: [{ id: 7, ...other, current: false },
+                                  { id: 9, ...other, name: "iPhone · Safari", current: true }] });
+    expect(await screen.findByText("Notifications are on for this device.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Enable on this device" })).toBeNull();
   });
 
   it("keeps the time zone the first enable saved when timing is saved later", async () => {

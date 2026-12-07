@@ -1,8 +1,6 @@
 import { isStandalone, WORKER_URL } from "./pwa";
 import type { PushSubscriptionBody } from "./types";
 
-const DEVICE_KEY = "mintage.pushDeviceId"; // this browser's push device id (not financial data)
-
 export class PushPermissionError extends Error {
   constructor() {
     super("permission_denied");
@@ -23,16 +21,6 @@ export function pushSupport(): PushSupport {
     return "unsupported";
   }
   return "ok";
-}
-
-export function savedDeviceId(): number | null {
-  const id = Number(localStorage.getItem(DEVICE_KEY));
-  return Number.isInteger(id) && id > 0 ? id : null;
-}
-
-export function saveDeviceId(id: number | null): void {
-  if (id === null) localStorage.removeItem(DEVICE_KEY);
-  else localStorage.setItem(DEVICE_KEY, String(id));
 }
 
 function keyBytes(base64url: string): Uint8Array<ArrayBuffer> {

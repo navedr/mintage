@@ -55,3 +55,11 @@ def test_sent_keys_and_queue(engine):
         assert [(r["key"], r["payload"]) for r in rows] == [("k", '{"title": "t"}')]
         notify_repo.delete_queued(c, [r["id"] for r in rows])
         assert notify_repo.queued(c) == []
+
+
+def test_a_removed_devices_id_is_never_reused(engine, cipher):
+    first = add_device(engine, cipher)
+    with engine.begin() as c:
+        notify_repo.delete_device(c, first)
+    again = add_device(engine, cipher, endpoint="https://fcm.googleapis.com/fcm/send/device-2")
+    assert again > first

@@ -200,6 +200,7 @@ push_devices = Table(
     Column("last_success_at", String),
     Column("failures", Integer, nullable=False, default=0),
     Column("disabled_reason", String),  # shown in Settings; NULL = active
+    sqlite_autoincrement=True,  # a removed device's id is never reused by another
 )
 
 notifications_sent = Table(

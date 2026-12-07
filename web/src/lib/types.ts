@@ -329,6 +329,7 @@ export type PushDevice = {
   last_success_at: string | null;
   failures: number;
   disabled_reason: string | null;
+  current: boolean; // subscribed by this browser's sign-in
 };
 
 export type NotificationsStatus =

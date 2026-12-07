@@ -11,8 +11,7 @@ import { api, errorText } from "@/lib/api";
 import { shortDate } from "@/lib/format";
 import { goTo } from "@/lib/navigate";
 import {
-  PushPermissionError, pushSupport, saveDeviceId, savedDeviceId, subscribeThisDevice,
-  unsubscribeThisDevice,
+  PushPermissionError, pushSupport, subscribeThisDevice, unsubscribeThisDevice,
 } from "@/lib/push";
 import type {
   AlertThresholds, AlertThresholdsPayload, NotificationsStatus, NotifySettings, NotifyType,
@@ -107,8 +106,8 @@ function TypeSwitches({ value, onChange, disabled, prefix = "" }: {
 function ThisDevice({ status }: { status: Enabled }) {
   const qc = useQueryClient();
   const support = pushSupport();
-  const [myId, setMyId] = useState<number | null>(() => savedDeviceId());
-  const mine: PushDevice | undefined = status.devices.find((d) => d.id === myId);
+  // The server marks the device this browser's sign-in subscribed.
+  const mine: PushDevice | undefined = status.devices.find((d) => d.current);
   const refresh = () => qc.invalidateQueries({ queryKey: KEYS.status });
 
   const enable = useMutation({
@@ -116,12 +115,9 @@ function ThisDevice({ status }: { status: Enabled }) {
       const sub = await subscribeThisDevice(status.public_key);
       // The server keeps this zone only if none is stored (the first enable), and saves it
       // before it baselines, so "today" there is this phone's day.
-      const { id } = await api.addPushDevice(sub, browserZone());
-      return id;
+      await api.addPushDevice(sub, browserZone());
     },
-    onSuccess: (id) => {
-      saveDeviceId(id);
-      setMyId(id);
+    onSuccess: () => {
       toast.success("Notifications are on for this device.");
       void refresh();
       void qc.invalidateQueries({ queryKey: KEYS.settings });
@@ -135,7 +131,7 @@ function ThisDevice({ status }: { status: Enabled }) {
       await unsubscribeThisDevice().catch(() => undefined);
       await api.removePushDevice(id);
     },
-    onSuccess: () => { saveDeviceId(null); setMyId(null); void refresh(); },
+    onSuccess: () => { void refresh(); },
     onError,
   });
   const test = useMutation({

@@ -74,8 +74,28 @@ def test_subscribe_stores_encrypted_keys_and_lists_no_endpoint(ctx, engine, ciph
         "id": device_id, "name": "iPhone · Safari",
         "types": ["alerts", "connection", "bills", "digest"],
         "created_at": "2026-11-29T12:00:00+00:00", "last_success_at": None, "failures": 0,
-        "disabled_reason": None}]
+        "disabled_reason": None, "current": True}]
     assert FCM not in client.get("/admin/api/notifications").text
+
+
+def test_only_the_asking_sessions_device_is_current(ctx):
+    client, deps, session_a, _ = ctx
+    a = client.post("/admin/api/notifications/devices", json=subscription(),
+                    headers=h(session_a)).json()["id"]
+    raw_a = client.cookies.get(SESSION_COOKIE)
+    raw_b, session_b = deps.sessions.create(remember=True, device="Mac · Safari")
+    client.cookies.set(SESSION_COOKIE, raw_b)
+    b = client.post("/admin/api/notifications/devices",
+                    json=subscription("https://fcm.googleapis.com/fcm/send/device-2"),
+                    headers=h(session_b)).json()["id"]
+
+    def current() -> dict:
+        return {d["id"]: d["current"]
+                for d in client.get("/admin/api/notifications").json()["devices"]}
+
+    assert current() == {a: False, b: True}
+    client.cookies.set(SESSION_COOKIE, raw_a)
+    assert current() == {a: True, b: False}
 
 
 def test_same_endpoint_updates_its_row(ctx, engine):
