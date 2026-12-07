@@ -7,7 +7,9 @@ from starlette.testclient import TestClient
 from mintage.admin.deps import AdminDeps
 from mintage.admin.insights_api import register_insights_api
 from mintage.admin.sessions import SESSION_COOKIE, SessionStore
+from mintage.insights.alerts import AlertThresholds
 from mintage.store import repo
+from mintage.store import settings as store_settings
 from tests.factories import (
     inv_account,
     plaid_account,
@@ -375,3 +377,17 @@ def test_spending_vs_usual_uses_whole_months_only(ctx, engine):
     assert row["usual_monthly_cents"] == 200_000 and row["vs_usual"] == 0.0
     this_month = rent_row("start=2026-11-01&end=2026-11-29")
     assert this_month["usual_monthly_cents"] is None and this_month["vs_usual"] is None
+
+
+def test_alerts_follow_stored_thresholds(ctx, engine):
+    client, _ = ctx
+    add_txns(engine, [plaid_txn(transaction_id="tools-1", date=date(2026, 11, 20), amount=75.0,
+                                merchant_name="Acme Tools")])
+
+    def keys():
+        return {i["key"] for i in client.get("/admin/api/alerts").json()["items"]}
+
+    assert "new_merchant:tools-1" in keys()
+    with engine.begin() as c:
+        store_settings.save_thresholds(c, AlertThresholds(new_merchant_min_cents=10_000), NOW)
+    assert "new_merchant:tools-1" not in keys()

@@ -14,6 +14,7 @@ from sqlalchemy import Connection, Engine
 
 from mintage.clock import parse_iso, utcnow
 from mintage.insights import networth, rows
+from mintage.insights.alerts import AlertThresholds
 from mintage.money import format_cents, format_signed, parse_amount, to_decimal_str
 from mintage.store import queries
 from mintage.store import settings as store_settings
@@ -361,17 +362,28 @@ def recurring_charges_impl(conn: Connection, now: datetime, *, include_income: b
     return {**out, **_envelope(conn, now)}
 
 
+def _dollars(cents: int) -> str:
+    return f"${cents // 100}" if cents % 100 == 0 else f"${format_cents(cents)}"
+
+
+def unusual_checks(t: AlertThresholds) -> str:
+    """The `checks` text, from the owner's current thresholds."""
+    return (f"Posted charges in the last 30 days: more than {t.large_factor:g}x the usual amount"
+            " at that merchant (at least $20, 3+ earlier charges in 12 months); first charge"
+            f" from a merchant ({_dollars(t.new_merchant_min_cents)}+); the same amount"
+            f" ({_dollars(t.duplicate_min_cents)}+) at the same merchant on the same account"
+            " within 2 days; a recurring charge whose price went up. Spending rules are not"
+            " applied, except that price increases only cover charges that count as spending."
+            " The owner sets these thresholds in Mintage.")
+
+
 def unusual_activity_impl(conn: Connection, now: datetime, *,
                           include_dismissed: bool = False) -> dict:
-    found = rows.alert_list(conn, now.date(), include_dismissed)
+    thresholds = store_settings.load_thresholds(conn)
+    found = rows.alert_list(conn, now.date(), include_dismissed, thresholds)
     return {
         "window_days": 30,
-        "checks": ("Posted charges in the last 30 days: more than 3x the usual amount at that"
-                   " merchant (at least $20, 3+ earlier charges in 12 months); first charge from"
-                   " a merchant ($50+); the same amount at the same merchant on the same account"
-                   " within 2 days; a recurring charge whose price went up. Spending rules are"
-                   " not applied, except that price increases only cover charges that count as"
-                   " spending."),
+        "checks": unusual_checks(thresholds),
         "alerts": [{
             "kind": it["kind"], "date": it["date"], "merchant": it["merchant"],
             "amount": format_signed(-it["amount_cents"]), "currency": it["currency"],

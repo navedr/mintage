@@ -1,6 +1,15 @@
 from datetime import date, timedelta
 
-from mintage.insights.alerts import find
+import pytest
+
+from mintage.insights.alerts import (
+    DEFAULT_THRESHOLDS,
+    AlertThresholds,
+    ThresholdsError,
+    find,
+    thresholds_from_dict,
+    thresholds_to_dict,
+)
 from mintage.insights.recurring import detect
 from mintage.store import repo
 
@@ -195,3 +204,51 @@ def test_dismiss_is_idempotent(engine):
 
 def test_amounts_are_positive():
     assert find([txn(ago(1), 5_000, "Zed")], [], TODAY)[0]["amount_cents"] == 5_000
+
+
+# ---- thresholds ----------------------------------------------------------------
+
+def test_default_thresholds_are_the_old_constants():
+    assert DEFAULT_THRESHOLDS == AlertThresholds(3.0, 5_000, 1_000)
+
+
+def test_thresholds_change_what_is_flagged():
+    big = history() + [txn(ago(2), 9_000)]  # 2.25x the usual 40.00
+    assert find(big, [], TODAY) == []
+    loose = AlertThresholds(large_factor=2.0)
+    assert kinds(find(big, [], TODAY, thresholds=loose)) == [("large", "Shell", 9_000)]
+
+    first = [txn(ago(2), 3_000, merchant="Lamp Co")]
+    assert find(first, [], TODAY) == []
+    low = AlertThresholds(new_merchant_min_cents=2_500)
+    assert kinds(find(first, [], TODAY, thresholds=low)) == [("new_merchant", "Lamp Co", 3_000)]
+
+    pair = [txn(ago(3), 900, merchant="Cafe"), txn(ago(2), 900, merchant="Cafe")]
+    assert find(pair, [], TODAY) == []
+    small = AlertThresholds(duplicate_min_cents=500)
+    assert kinds(find(pair, [], TODAY, thresholds=small)) == [("duplicate", "Cafe", 900)]
+
+
+@pytest.mark.parametrize("data,message", [
+    ({"large_factor": 1.4}, "between 1.5 and 20"),
+    ({"large_factor": 21}, "between 1.5 and 20"),
+    ({"large_factor": True}, "between 1.5 and 20"),
+    ({"large_factor": "3"}, "between 1.5 and 20"),
+    ({"large_factor": float("nan")}, "between 1.5 and 20"),
+    ({"new_merchant_min_cents": -1}, "new-merchant minimum"),
+    ({"new_merchant_min_cents": 1_000_001}, "new-merchant minimum"),
+    ({"duplicate_min_cents": 10.5}, "duplicate minimum"),
+    ("nope", "JSON object"),
+])
+def test_thresholds_are_validated(data, message):
+    with pytest.raises(ThresholdsError, match=message):
+        thresholds_from_dict(data)
+
+
+def test_thresholds_round_trip_and_partial_updates():
+    t = thresholds_from_dict({"large_factor": 2.5, "new_merchant_min_cents": 0,
+                              "duplicate_min_cents": 1_000_000})
+    assert thresholds_to_dict(t) == {"large_factor": 2.5, "new_merchant_min_cents": 0,
+                                     "duplicate_min_cents": 1_000_000}
+    assert thresholds_from_dict({}) == DEFAULT_THRESHOLDS
+    assert thresholds_from_dict({"large_factor": 20}, base=t).new_merchant_min_cents == 0

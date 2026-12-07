@@ -10,6 +10,13 @@ from starlette.responses import JSONResponse
 
 from mintage.admin.deps import AdminDeps, api_guard, json_error
 from mintage.clock import iso
+from mintage.insights.alerts import (
+    DEFAULT_THRESHOLDS,
+    AlertThresholds,
+    ThresholdsError,
+    thresholds_from_dict,
+    thresholds_to_dict,
+)
 from mintage.spending import CATEGORY_RE, RulesError, SpendingRules, build_rules
 from mintage.store import queries
 from mintage.store import settings as store_settings
@@ -46,6 +53,10 @@ def parse_rules_payload(body: dict, existing: SpendingRules) -> SpendingRules:
                        net_refunds=body.get("net_refunds", False),
                        never_count=body.get("never_count", []),
                        always_count=body.get("always_count", []))
+
+
+def thresholds_payload(t: AlertThresholds) -> dict:
+    return {**thresholds_to_dict(t), "defaults": thresholds_to_dict(DEFAULT_THRESHOLDS)}
 
 
 def register_settings_api(mcp: FastMCP, deps: AdminDeps) -> None:
@@ -104,3 +115,31 @@ def register_settings_api(mcp: FastMCP, deps: AdminDeps) -> None:
             store_settings.reset_rules(conn)
         log.info("spending rules reset", extra={"event": "settings"})
         return JSONResponse(payload())
+
+    @mcp.custom_route("/admin/api/alert-thresholds", methods=["GET"])
+    async def get_thresholds(request: Request):
+        guard = api_guard(deps, request, mutate=False)
+        if isinstance(guard, JSONResponse):
+            return guard
+        with deps.engine.connect() as conn:
+            return JSONResponse(thresholds_payload(store_settings.load_thresholds(conn)))
+
+    @mcp.custom_route("/admin/api/alert-thresholds", methods=["PUT"])
+    async def put_thresholds(request: Request):
+        guard = api_guard(deps, request, mutate=True)
+        if isinstance(guard, JSONResponse):
+            return guard
+        try:
+            body = await request.json()
+        except ValueError:
+            return json_error(400, "body must be JSON")
+        with deps.engine.connect() as conn:
+            current = store_settings.load_thresholds(conn)
+        try:
+            t = thresholds_from_dict(body, base=current)
+        except ThresholdsError as exc:
+            return json_error(400, str(exc))
+        with deps.engine.begin() as conn:
+            store_settings.save_thresholds(conn, t, iso(deps.clock()))
+        log.info("alert thresholds saved", extra={"event": "settings"})
+        return JSONResponse(thresholds_payload(t))

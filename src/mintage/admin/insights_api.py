@@ -118,7 +118,8 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
         if include is None:
             return json_error(400, "include_dismissed must be 0 or 1.")
         with deps.engine.connect() as conn:
-            return JSONResponse(rows.alert_list(conn, deps.clock().date(), include))
+            thresholds = store_settings.load_thresholds(conn)
+            return JSONResponse(rows.alert_list(conn, deps.clock().date(), include, thresholds))
 
     @mcp.custom_route("/admin/api/alerts/{key}/dismiss", methods=["POST"])
     async def dismiss_alert(request: Request):

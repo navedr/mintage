@@ -4,7 +4,9 @@ import pytest
 from fastmcp import Client, FastMCP
 
 from mintage import tools
+from mintage.insights.alerts import AlertThresholds
 from mintage.store import repo
+from mintage.store import settings as store_settings
 from tests.factories import (
     inv_account,
     plaid_account,
@@ -172,3 +174,17 @@ def test_recurring_wording(engine, seeded):
         out = tools.recurring_charges_impl(c, NOW)
     assert "positive = larger amount" in out["amounts_are"]
     assert "25 months" in out["detection"]
+
+
+def test_unusual_activity_follows_stored_thresholds(engine, seeded):
+    with engine.begin() as c:
+        repo.apply_sync(c, item_id=seeded, cursor="c3", now=SYNCED, modified=[], removed=[],
+                        accounts=[plaid_account()],
+                        added=[plaid_txn(transaction_id="tools-1", date=date(2026, 11, 25),
+                                         amount=75.0, merchant_name="Acme Tools")])
+        store_settings.save_thresholds(c, AlertThresholds(new_merchant_min_cents=10_000), SYNCED)
+    with engine.connect() as c:
+        out = tools.unusual_activity_impl(c, NOW)
+    assert out["alerts"] == []
+    assert "more than 3x the usual" in out["checks"]
+    assert "first charge from a merchant ($100+)" in out["checks"]

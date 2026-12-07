@@ -7,9 +7,11 @@ from starlette.testclient import TestClient
 from mintage.admin.deps import AdminDeps
 from mintage.admin.sessions import SESSION_COOKIE, SessionStore
 from mintage.admin.settings_api import register_settings_api
+from mintage.insights.alerts import DEFAULT_THRESHOLDS
 from mintage.spending import SpendingRules, build_rules
-from mintage.store import repo
+from mintage.store import dialect, repo
 from mintage.store import settings as store_settings
+from mintage.store.schema import settings as settings_table
 from tests.factories import plaid_account, plaid_txn, seed_item
 from tests.fakes import FakeGateway, FakeGitHub, InlineExecutor, RecordingSync
 
@@ -148,3 +150,26 @@ def test_reset(ctx):
     r = client.post("/admin/api/settings/reset", headers=h(session))
     assert r.status_code == 200 and r.json()["net_refunds"] is False
     assert rules(deps) == SpendingRules()
+
+
+def test_alert_thresholds_api(ctx):
+    client, deps, session = ctx
+    defaults = {"large_factor": 3.0, "new_merchant_min_cents": 5000, "duplicate_min_cents": 1000}
+    assert client.get("/admin/api/alert-thresholds").json() == {**defaults, "defaults": defaults}
+    hdrs = {"origin": "https://testserver", "x-csrf-token": session.csrf_token}
+    r = client.put("/admin/api/alert-thresholds", headers=hdrs, json={
+        "large_factor": 2.5, "new_merchant_min_cents": 10_000, "duplicate_min_cents": 1000})
+    assert r.status_code == 200 and r.json()["large_factor"] == 2.5
+    with deps.engine.connect() as c:
+        assert store_settings.load_thresholds(c).new_merchant_min_cents == 10_000
+    bad = client.put("/admin/api/alert-thresholds", headers=hdrs, json={"large_factor": 50})
+    assert bad.status_code == 400 and "between 1.5 and 20" in bad.json()["error"]
+    assert client.put("/admin/api/alert-thresholds", json={}).status_code == 403
+
+
+def test_corrupt_stored_thresholds_fall_back_to_defaults(engine):
+    with engine.begin() as c:
+        dialect.upsert(c, settings_table, key=["key"], rows=[
+            {"key": "alert_thresholds", "value": "{not json", "updated_at": NOW}])
+    with engine.connect() as c:
+        assert store_settings.load_thresholds(c) == DEFAULT_THRESHOLDS

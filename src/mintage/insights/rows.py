@@ -109,11 +109,12 @@ def recurring_summary(conn: Connection, today: date) -> dict:
     return recurring.summarize(items, txns)
 
 
-def alert_list(conn: Connection, today: date, include_dismissed: bool) -> dict:
+def alert_list(conn: Connection, today: date, include_dismissed: bool,
+               thresholds: alerts.AlertThresholds) -> dict:
     txns = _recurring_txns(conn, today)
     patterns = recurring.detect(txns, today)
     charges = recurring.detect(txns, today, store_settings.load_rules(conn))
-    found = alerts.find(txns, patterns, today, charges)
+    found = alerts.find(txns, patterns, today, charges, thresholds)
     dismissed = repo.dismissed_keys(conn)
     for it in found:
         it["dismissed"] = it["key"] in dismissed
