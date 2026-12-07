@@ -571,3 +571,12 @@ def test_parallel_401s_on_the_same_token_refresh_once(svc, google, ids):
     google.refresh = real
     assert out == ["at2:rt-a"] * 4
     assert refreshed == ["rt-a"]
+
+
+def test_reconnect_mark_requests_a_notification_check(engine, cipher, google, ids):
+    with engine.begin() as c:
+        email_repo.upsert_account(c, address="c@example.com", refresh_token_enc="garbage", now=NOW)
+    calls = []
+    EmailService(engine, google, cipher, on_reconnect=lambda: calls.append(1)).search(
+        query="invoice")
+    assert calls == [1]

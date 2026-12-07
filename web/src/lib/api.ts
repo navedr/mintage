@@ -60,7 +60,7 @@ type Period = { start: string; end: string };
 export const api = {
   /** `merchant` is an exact merchant key (merchant name, else description); `category` a primary code. */
   transactions: (p: Period & {
-    account_id?: string; q?: string; offset?: number; merchant?: string; category?: string;
+    account_id?: string; q?: string; offset?: number; merchant?: string; category?: string; txn?: string;
   }) => request<TxnPage>(`/admin/api/transactions?${query(p)}`),
   dashboard: (p: { start: string; end: string }) =>
     request<Dashboard>(`/admin/api/dashboard?${query(p)}`),

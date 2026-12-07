@@ -391,3 +391,13 @@ def test_alerts_follow_stored_thresholds(ctx, engine):
     with engine.begin() as c:
         store_settings.save_thresholds(c, AlertThresholds(new_merchant_min_cents=10_000), NOW)
     assert "new_merchant:tools-1" not in keys()
+
+
+def test_transactions_filter_by_id(ctx):
+    client, _ = ctx
+    q = "/admin/api/transactions?start=2026-11-01&end=2026-11-30"
+    body = client.get(q + "&txn=t001").json()
+    assert body["total"] == 1 and [r["id"] for r in body["rows"]] == ["t001"]
+    assert client.get(q + "&txn=nope").json()["total"] == 0
+    bad = client.get(q + "&txn=" + "x" * 200)
+    assert bad.status_code == 400

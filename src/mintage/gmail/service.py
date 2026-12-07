@@ -95,12 +95,14 @@ def _reconnect_text(address: str) -> str:
 class EmailService:
     def __init__(self, engine: Engine, gateway, cipher: TokenCipher, *,
                  clock: Callable[[], float] = time.monotonic,
-                 pdf_extractor: Callable[[bytes], str | None] = extract_pdf_text) -> None:
+                 pdf_extractor: Callable[[bytes], str | None] = extract_pdf_text,
+                 on_reconnect: Callable[[], None] | None = None) -> None:
         self._engine = engine
         self._gw = gateway
         self._cipher = cipher
         self._clock = clock
         self._pdf = pdf_extractor
+        self._on_reconnect = on_reconnect
         self._tokens: dict[int, tuple[str, float]] = {}
         self._lock = threading.Lock()
         self._account_locks: dict[int, threading.Lock] = {}
@@ -173,6 +175,12 @@ class EmailService:
             email_repo.set_status(conn, acct.id, "needs_reconnect", code)
         log.warning("gmail account needs reconnecting",
                     extra={"event": "gmail", "email_account_id": acct.id, "error_code": code})
+        if self._on_reconnect is not None:
+            try:
+                self._on_reconnect()
+            except Exception as exc:
+                log.warning("notification hook failed",
+                            extra={"event": "notify", "error_code": type(exc).__name__})
 
     def _malformed(self, acct: Account) -> None:
         log.warning("gmail response unreadable", extra={

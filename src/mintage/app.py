@@ -35,6 +35,7 @@ from mintage.gmail.gateway import GoogleGateway
 from mintage.gmail.service import EmailService
 from mintage.gmail.tools import register_email_tools
 from mintage.mcp_auth import RegistrationLimitMiddleware, build_auth, cull_loop
+from mintage.notify.engine import Notifier
 from mintage.notify.push import PushService, WebPushSender
 from mintage.plaid_gateway import PlaidGateway
 from mintage.store.db import init_db, make_engine
@@ -135,15 +136,18 @@ def create_app(settings: Settings, *, gateway=None, github=None, google=None, pu
     executor = executor or ThreadPoolExecutor(max_workers=1, thread_name_prefix="mintage-sync")
     sync = SyncEngine(engine, gateway, cipher, clock)
 
-    email_service = None
-    if settings.email_enabled:
-        google = google or GoogleGateway.from_settings(settings)
-        email_service = EmailService(engine, google, cipher)
-
     push = None
     if settings.push_enabled:
         sender = push_sender or WebPushSender(settings.vapid_private_key, settings.vapid_subject)
         push = PushService(engine, cipher, sender, clock, executor=push_executor)
+    notifier = Notifier(engine, push, clock) if push is not None else None
+    on_change = notifier.request_evaluation if notifier is not None else None
+    sync.on_finished = on_change
+
+    email_service = None
+    if settings.email_enabled:
+        google = google or GoogleGateway.from_settings(settings)
+        email_service = EmailService(engine, google, cipher, on_reconnect=on_change)
 
     auth, oauth_store = build_auth(settings)
     mcp = FastMCP("Mintage", auth=auth,
@@ -154,7 +158,7 @@ def create_app(settings: Settings, *, gateway=None, github=None, google=None, pu
 
     deps = AdminDeps(settings=settings, engine=engine, sessions=SessionStore(engine, clock),
                      github=github, gateway=gateway, sync=sync, cipher=cipher,
-                     executor=executor, clock=clock, google=google, push=push)
+                     executor=executor, clock=clock, google=google, push=push, notifier=notifier)
     register_auth_routes(mcp, deps)
     register_admin_api(mcp, deps)
     register_settings_api(mcp, deps)
@@ -163,7 +167,7 @@ def create_app(settings: Settings, *, gateway=None, github=None, google=None, pu
     register_devices_api(mcp, deps)
     register_notifications_api(mcp, deps)
     register_webhook_route(mcp, verifier=WebhookVerifier(gateway), engine=engine, sync=sync,
-                           executor=executor)
+                           executor=executor, on_status=on_change)
 
     @mcp.custom_route("/healthz", methods=["GET"])
     async def healthz(request):

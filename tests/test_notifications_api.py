@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 from fastmcp import FastMCP
@@ -9,9 +9,11 @@ from mintage.admin.deps import AdminDeps
 from mintage.admin.notifications_api import register_notifications_api
 from mintage.admin.sessions import SESSION_COOKIE, SessionStore
 from mintage.config import load_settings
+from mintage.notify.engine import Notifier
 from mintage.notify.push import PushService
-from mintage.store import notify_repo
+from mintage.store import notify_repo, repo
 from mintage.store.schema import push_devices
+from tests.factories import plaid_account, plaid_txn, seed_item
 from tests.fakes import FakeGateway, FakeGitHub, InlineExecutor, RecordingSync
 from tests.push_fakes import FCM, Clock, FakePushSender, subscription, vapid_env
 
@@ -25,9 +27,11 @@ def build(settings, engine, cipher, *, enabled=True):
     sender = FakePushSender()
     push = (PushService(engine, cipher, sender, clock, executor=InlineExecutor())
             if enabled else None)
+    notifier = Notifier(engine, push, clock) if push is not None else None
     deps = AdminDeps(settings=settings, engine=engine, sessions=SessionStore(engine, clock),
                      github=FakeGitHub(), gateway=FakeGateway(), sync=RecordingSync(),
-                     cipher=cipher, executor=InlineExecutor(), clock=clock, push=push)
+                     cipher=cipher, executor=InlineExecutor(), clock=clock, push=push,
+                     notifier=notifier)
     mcp = FastMCP("t")
     register_notifications_api(mcp, deps)
     client = TestClient(mcp.http_app(path="/mcp"), base_url="https://testserver")
@@ -142,3 +146,19 @@ def test_types_delete_and_test_send(ctx, engine):
                          headers=h(session)).json() == {"ok": True}
     assert client.delete(f"/admin/api/notifications/devices/{device}",
                          headers=h(session)).status_code == 404
+
+
+def test_first_device_records_a_baseline_instead_of_pushing_old_alerts(ctx, engine, cipher):
+    client, deps, session, sender = ctx
+    item = seed_item(engine, cipher)
+    with engine.begin() as c:
+        repo.apply_sync(c, item_id=item, accounts=[plaid_account()], modified=[], removed=[],
+                        cursor="c", now="2026-11-29T01:00:00+00:00",
+                        added=[plaid_txn(transaction_id="tv", merchant_name="TV Store",
+                                         amount=900.0, date=date(2026, 11, 28))])
+    client.post("/admin/api/notifications/devices", json=subscription(), headers=h(session))
+    with engine.connect() as c:
+        assert notify_repo.existing_keys(c, ["alert:new_merchant:tv"]) == {
+            "alert:new_merchant:tv"}
+    deps.notifier.evaluate()
+    assert sender.sent == []

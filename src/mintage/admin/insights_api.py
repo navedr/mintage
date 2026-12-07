@@ -22,6 +22,7 @@ MAX_RANGE = timedelta(days=366 * 5)
 MAX_OFFSET = 100_000
 ALERT_KEY_RE = re.compile(r"^(large|new_merchant|duplicate|price_increase):[A-Za-z0-9_-]{1,128}$")
 CATEGORY_RE = re.compile(r"^[A-Z_]{1,64}$")
+TXN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 MAX_MERCHANT = 200
 FLAGS = {"": False, "0": False, "false": False, "1": True, "true": True}
 
@@ -75,10 +76,14 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
         category = qp.get("category") or None
         if category is not None and not CATEGORY_RE.fullmatch(category):
             return json_error(400, "That isn't a spending category.")
+        txn = qp.get("txn") or None
+        if txn is not None and not TXN_ID_RE.fullmatch(txn):
+            return json_error(400, "That isn't a transaction id.")
         f = TxnFilter(start=period[0], end=period[1],
                       account_ids=(account_id,) if account_id else (),
                       text=text, include_pending=True, limit=PAGE_SIZE, offset=offset,
-                      merchant_exact=merchant, category_exact=category)
+                      merchant_exact=merchant, category_exact=category,
+                      transaction_id=txn)
         with deps.engine.connect() as conn:
             rows, total = queries.search_transactions(conn, f)
         return JSONResponse({"total": total, "rows": [{

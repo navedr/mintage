@@ -116,7 +116,18 @@ class WebhookVerifier:
         return hmac.compare_digest(str(claims.get("request_body_sha256", "")), expected)
 
 
-def handle_event(payload: dict, *, engine: Engine, sync, executor) -> str:
+def _notify(on_status: Callable[[], None] | None) -> None:
+    if on_status is None:
+        return
+    try:
+        on_status()
+    except Exception as exc:
+        log.warning("notification hook failed",
+                    extra={"event": "notify", "error_code": type(exc).__name__})
+
+
+def handle_event(payload: dict, *, engine: Engine, sync, executor,
+                 on_status: Callable[[], None] | None = None) -> str:
     kind, code = payload.get("webhook_type"), payload.get("webhook_code")
     with engine.connect() as conn:
         item = repo.get_item_by_plaid_id(conn, payload.get("item_id") or "")
@@ -131,11 +142,13 @@ def handle_event(payload: dict, *, engine: Engine, sync, executor) -> str:
         status = "login_required" if err == "ITEM_LOGIN_REQUIRED" else "error"
         with engine.begin() as conn:
             repo.set_item_status(conn, item.id, status, err)
+        _notify(on_status)
         return "status"
     if kind == "ITEM" and code in ITEM_STATUS:
         status = ITEM_STATUS[code]
         with engine.begin() as conn:
             repo.set_item_status(conn, item.id, status, None if status == "ok" else code)
+        _notify(on_status)
         if code == "LOGIN_REPAIRED":
             executor.submit(sync.sync_item, item.id, "webhook")
         return "status"
@@ -143,7 +156,7 @@ def handle_event(payload: dict, *, engine: Engine, sync, executor) -> str:
 
 
 def register_webhook_route(mcp: FastMCP, *, verifier: WebhookVerifier, engine: Engine, sync,
-                           executor) -> None:
+                           executor, on_status: Callable[[], None] | None = None) -> None:
     @mcp.custom_route("/plaid/webhook", methods=["POST"])
     async def plaid_webhook(request: Request):
         declared = request.headers.get("content-length")
@@ -166,7 +179,8 @@ def register_webhook_route(mcp: FastMCP, *, verifier: WebhookVerifier, engine: E
             payload = json.loads(body)
         except ValueError:
             return JSONResponse({"error": "bad_json"}, status_code=400)
-        action = handle_event(payload, engine=engine, sync=sync, executor=executor)
+        action = handle_event(payload, engine=engine, sync=sync, executor=executor,
+                              on_status=on_status)
         log.info("webhook", extra={"event": "webhook", "reason": action,
                                    "status": payload.get("webhook_code")})
         return JSONResponse({"ok": True})

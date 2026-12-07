@@ -286,3 +286,19 @@ def test_stale_key_is_not_trusted_forever(keypair):
     for i in range(MAX_LOOKUPS_PER_WINDOW):  # and the budget is spent by forged kids
         v.verify(BODY, sign(keypair[0], BODY, iat=now[0], kid=f"forged-{i}"))
     assert v.verify(BODY, sign(keypair[0], BODY, iat=now[0])) is False
+
+
+def test_status_changes_request_a_notification_check(engine, cipher):
+    seed_item(engine, cipher)
+    calls = []
+
+    def send(payload):
+        return handle_event({**payload, "item_id": "item-1"}, engine=engine,
+                            sync=RecordingSync(), executor=InlineExecutor(),
+                            on_status=lambda: calls.append(payload["webhook_code"]))
+
+    send({"webhook_type": "ITEM", "webhook_code": "PENDING_EXPIRATION"})
+    send({"webhook_type": "ITEM", "webhook_code": "ERROR",
+          "error": {"error_code": "ITEM_LOGIN_REQUIRED"}})
+    send({"webhook_type": "TRANSACTIONS", "webhook_code": "SYNC_UPDATES_AVAILABLE"})
+    assert calls == ["PENDING_EXPIRATION", "ERROR"]

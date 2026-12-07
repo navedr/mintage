@@ -38,6 +38,7 @@ class TxnFilter:
     offset: int = 0
     merchant_exact: str | None = None  # exact coalesce(merchant_name, name)
     category_exact: str | None = None  # exact category_primary ("UNCATEGORIZED" = none)
+    transaction_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -110,6 +111,8 @@ def search_transactions(conn: Connection, f: TxnFilter) -> tuple[list[RowMapping
         conds.append(MERCHANT_KEY == f.merchant_exact)
     if f.category_exact is not None:
         conds.append(CATEGORY_KEY == f.category_exact)
+    if f.transaction_id is not None:
+        conds.append(t.c.plaid_transaction_id == f.transaction_id)
     if f.min_cents is not None:
         conds.append(func.abs(t.c.amount_cents) >= f.min_cents)
     if f.max_cents is not None:

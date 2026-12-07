@@ -279,6 +279,14 @@ def recent_sync_runs(conn: Connection, limit: int = 20) -> list[RowMapping]:
     return list(conn.execute(stmt).mappings().all())
 
 
+def last_sync_runs(conn: Connection, item_id: int, limit: int) -> list[Row]:
+    """The item's most recent sync runs, newest first."""
+    return list(conn.execute(
+        select(sync_runs.c.error_code, sync_runs.c.finished_at)
+        .where(sync_runs.c.item_id == item_id).order_by(sync_runs.c.id.desc()).limit(limit)
+    ).all())
+
+
 # ---- meta / trial counter --------------------------------------------------
 
 def get_trial_items(conn: Connection) -> int:

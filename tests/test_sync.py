@@ -173,3 +173,16 @@ def test_slow_branding_never_holds_up_syncs(engine, gateway, cipher):
     gateway.sync_script = [sync_page(next_cursor="c3")]
     sync.sync_item(item_id, "manual")
     assert len(held.queued) == 1  # once it's done, the next sync may queue branding again
+
+
+def test_on_finished_runs_after_every_sync_and_never_breaks_one(engine, gateway, sync, cipher):
+    item_id = seed_item(engine, cipher)
+    calls = []
+    sync.on_finished = lambda: calls.append("done")
+    gateway.sync_script = [sync_page(), PlaidError("ITEM_LOGIN_REQUIRED")]
+    assert sync.sync_item(item_id, "manual").ok is True
+    assert sync.sync_item(item_id, "manual").ok is False
+    assert calls == ["done", "done"]
+    sync.on_finished = lambda: 1 / 0
+    gateway.sync_script = [sync_page(next_cursor="c2")]
+    assert sync.sync_item(item_id, "manual").ok is True

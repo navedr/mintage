@@ -1,10 +1,18 @@
 """A fake push service and helpers for notification tests. Nothing here touches the network."""
 
 import json
+from datetime import date
 
-from mintage.notify.push import Subscription
+from sqlalchemy import select
+
+from mintage.notify.engine import Notifier
+from mintage.notify.push import PushService, Subscription
+from mintage.notify.settings import NotifySettings, save_notify_settings
 from mintage.notify.vapid import b64url, generate_keys
-from mintage.store import notify_repo
+from mintage.store import notify_repo, repo
+from mintage.store.schema import notifications_sent
+from tests.factories import plaid_account, plaid_txn
+from tests.fakes import InlineExecutor
 
 P256DH = b64url(b"\x04" + bytes(range(1, 65)))  # 65-byte uncompressed point shape
 AUTH = b64url(bytes(range(16)))
@@ -53,3 +61,33 @@ def vapid_env(env: dict) -> dict:
     private, public = generate_keys()
     return {**env, "VAPID_PUBLIC_KEY": public, "VAPID_PRIVATE_KEY": private,
             "VAPID_SUBJECT": "mailto:owner@example.com"}
+
+
+SYNCED = "2026-11-29T01:00:00+00:00"
+
+
+def make_notifier(engine, cipher, clock, *statuses):
+    sender = FakePushSender(*statuses)
+    push = PushService(engine, cipher, sender, clock, executor=InlineExecutor())
+    return Notifier(engine, push, clock), sender
+
+
+def add_txns(engine, item_id, *txns):
+    """A successful sync of these transactions on the default Checking ••0001 account."""
+    with engine.begin() as c:
+        repo.apply_sync(c, item_id=item_id, accounts=[plaid_account()], added=list(txns),
+                        modified=[], removed=[], cursor="c", now=SYNCED)
+
+
+def charge(tid, merchant, amount, day=date(2026, 11, 28)):
+    return plaid_txn(transaction_id=tid, merchant_name=merchant, amount=amount, date=day)
+
+
+def save_prefs(engine, **values):
+    with engine.begin() as c:
+        save_notify_settings(c, NotifySettings(**values), SYNCED)
+
+
+def sent(engine) -> dict[str, bool]:
+    with engine.connect() as c:
+        return {r.key: bool(r.delivered) for r in c.execute(select(notifications_sent))}

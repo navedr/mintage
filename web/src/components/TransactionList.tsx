@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 const PAGE = 50;
 
 export type TxnFilter = {
-  start: string; end: string; account_id?: string; q?: string; merchant?: string; category?: string;
+  start: string; end: string; account_id?: string; q?: string; merchant?: string; category?: string; txn?: string;
 };
 
 function Row({ t, showAccount }: { t: TxnRow; showAccount: boolean }) {
@@ -64,12 +64,12 @@ function Row({ t, showAccount }: { t: TxnRow; showAccount: boolean }) {
 export function TransactionList({ filter, showAccount, empty }: {
   filter: TxnFilter; showAccount: boolean; empty: ReactNode;
 }) {
-  const { start, end, account_id = "", q = "", merchant = "", category = "" } = filter;
+  const { start, end, account_id = "", q = "", merchant = "", category = "", txn = "" } = filter;
   const txns = useInfiniteQuery({
-    queryKey: ["transactions", start, end, account_id, q, merchant, category],
+    queryKey: ["transactions", start, end, account_id, q, merchant, category, txn],
     initialPageParam: 0,
     queryFn: ({ pageParam }) =>
-      api.transactions({ start, end, account_id, q, merchant, category, offset: pageParam }),
+      api.transactions({ start, end, account_id, q, merchant, category, txn, offset: pageParam }),
     getNextPageParam: (last, all) => {
       if (last.rows.length === 0) return undefined;
       const loaded = all.reduce((n, p) => n + p.rows.length, 0);

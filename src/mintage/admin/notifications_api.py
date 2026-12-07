@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 
 from fastmcp import FastMCP
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -77,11 +78,20 @@ def register_notifications_api(mcp: FastMCP, deps: AdminDeps) -> None:
             types = _types(body["types"])
             if types is None:
                 return json_error(400, TYPES_ERROR)
-        with deps.engine.begin() as conn:
-            device_id = notify_repo.upsert_device(
-                conn, endpoint=sub.endpoint, keys_enc=deps.push.encrypt_keys(sub),
-                name=device_name(request.headers.get("user-agent")), session_id=guard.id,
-                now=iso(deps.clock()), types=types)
+        name = device_name(request.headers.get("user-agent"))
+
+        def save() -> int:
+            # With pysqlite the baseline's SELECTs run before SQLite's deferred BEGIN; its
+            # writes and the device row commit together, so an evaluation sees both or neither.
+            # Its writes are insert_ignore, so racing the push thread only drops a duplicate.
+            with deps.engine.begin() as conn:
+                if deps.notifier is not None and notify_repo.count_devices(conn) == 0:
+                    deps.notifier.baseline(conn)
+                return notify_repo.upsert_device(
+                    conn, endpoint=sub.endpoint, keys_enc=deps.push.encrypt_keys(sub), name=name,
+                    session_id=guard.id, now=iso(deps.clock()), types=types)
+
+        device_id = await run_in_threadpool(save)
         log.info("push device saved", extra={"event": "push", "push_device_id": device_id})
         return JSONResponse({"id": device_id}, status_code=201)
 

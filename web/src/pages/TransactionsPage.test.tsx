@@ -144,6 +144,14 @@ describe("TransactionsPage", () => {
     expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ merchant: "" }));
   });
 
+  it("opens one transaction from a notification link", async () => {
+    const list = vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 0, rows: [] });
+    renderPage("/transactions?account=acc-1&txn=flight");
+    await waitFor(() => expect(list).toHaveBeenCalledWith(expect.objectContaining({ txn: "flight" })));
+    await userEvent.click(await screen.findByRole("button", { name: "Remove transaction filter: One transaction" }));
+    expect(screen.getByTestId("where")).not.toHaveTextContent("txn=");
+  });
+
   it("filters by a category from the URL, labelled in plain words", async () => {
     const spy = vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 1, rows: [txn(1)] });
     renderPage("/transactions?category=FOOD_AND_DRINK&period=12m");

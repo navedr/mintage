@@ -64,6 +64,7 @@ class SyncEngine:
             max_workers=1, thread_name_prefix="mintage-branding")
         self._branding_pending: set[int] = set()
         self._branding_lock = threading.Lock()
+        self.on_finished: Callable[[], None] | None = None  # set by the app when push is on
 
     def sync_all(self, trigger: str) -> list[SyncResult]:
         with self._engine.connect() as conn:
@@ -73,13 +74,25 @@ class SyncEngine:
     def sync_item(self, item_id: int, trigger: str) -> SyncResult:
         with self._lock:
             try:
-                return self._sync_locked(item_id, trigger)
+                result = self._sync_locked(item_id, trigger)
             except Exception as exc:  # never let a sync crash the scheduler/webhook
                 code = type(exc).__name__
                 log.warning("sync failed", extra={"event": "sync", "item_id": item_id,
                                                   "trigger": trigger, "error_code": code})
                 self._record_failure(item_id, trigger, iso(self._clock()), code)
-                return SyncResult(item_id, ok=False, error_code=code)
+                result = SyncResult(item_id, ok=False, error_code=code)
+        self._finished()
+        return result
+
+    def _finished(self) -> None:
+        """Tells the notifier a sync ended (it only queues a check; it never blocks here)."""
+        if self.on_finished is None:
+            return
+        try:
+            self.on_finished()
+        except Exception as exc:
+            log.warning("notification hook failed",
+                        extra={"event": "notify", "error_code": type(exc).__name__})
 
     def _sync_locked(self, item_id: int, trigger: str) -> SyncResult:
         started = iso(self._clock())

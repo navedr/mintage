@@ -79,6 +79,7 @@ export function TransactionsPage() {
   const q = params.get("q") ?? "";
   // Exact filters from links elsewhere (merchant page, category detail); removable chips.
   const merchant = params.get("merchant") ?? "";
+  const txn = params.get("txn") ?? "";
   const categoryParam = params.get("category") ?? "";
   const category = CATEGORY_CODE.test(categoryParam) ? categoryParam : "";
   const { start, end } = periodRange(period); // cheap; recomputed so `end` follows midnight
@@ -146,7 +147,7 @@ export function TransactionsPage() {
       <p className="border-t py-6 text-muted-ink">No transactions in this period.</p>
     );
     body = (
-      <TransactionList filter={{ start, end, account_id: account, q, merchant, category }}
+      <TransactionList filter={{ start, end, account_id: account, q, merchant, category, txn }}
                        showAccount={!account} empty={empty} />
     );
   }
@@ -173,12 +174,13 @@ export function TransactionsPage() {
         </div>
       </div>
 
-      {(merchant || category) && (
+      {(merchant || category || txn) && (
         <div role="group" aria-label="Filters" className="-mt-2 mb-5 flex flex-wrap gap-2">
           {merchant && <FilterChip kind="Merchant" label={merchant} onRemove={() => patch({ merchant: "" })} />}
           {category && (
             <FilterChip kind="Category" label={humanize(category)} onRemove={() => patch({ category: "" })} />
           )}
+          {txn && <FilterChip kind="Transaction" label="One transaction" onRemove={() => patch({ txn: "" })} />}
         </div>
       )}
       {body}
