@@ -3,12 +3,14 @@ import contextlib
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from sqlalchemy import select
 
 from mintage.notify import schedule
 from mintage.notify.engine import notify_loop
 from mintage.notify.settings import NotifySettings
 from mintage.notify.triggers import recurring_key
 from mintage.store import email_repo, notify_repo, repo
+from mintage.store.schema import accounts
 from tests.factories import seed_item
 from tests.push_fakes import (
     Clock,
@@ -299,3 +301,83 @@ async def test_notify_loop_ticks_until_cancelled():
     with contextlib.suppress(asyncio.CancelledError):
         await task
     assert len(ticks) >= 2
+
+
+# ---- fix round 1 -----------------------------------------------------------------
+
+def test_a_failed_bills_run_is_retried_on_the_next_tick(engine, cipher, item, monkeypatch):
+    from mintage.notify import triggers
+    notifier, sender = make_notifier(engine, cipher, Clock(at(2026, 11, 29, 9)))
+    add_device(engine, cipher)
+    monthly_bill(engine, item, date(2026, 11, 30))
+    real, calls = triggers.bill_candidates, []
+
+    def flaky(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("database is locked")
+        return real(*args)
+
+    monkeypatch.setattr(triggers, "bill_candidates", flaky)
+    notifier._tick_safely()
+    assert sender.sent == []
+    notifier._tick_safely()
+    assert sender.titles == ["Netflix tomorrow"]
+
+
+def test_a_failed_digest_run_is_retried_on_the_next_tick(engine, cipher, item, monkeypatch):
+    from mintage.notify import triggers
+    notifier, sender = make_notifier(engine, cipher, Clock(at(2026, 11, 29, 18, 5)))
+    add_device(engine, cipher)
+    save_prefs(engine, types=frozenset({"digest"}))
+    real, calls = triggers.digest_candidate, []
+
+    def flaky(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("database is locked")
+        return real(*args)
+
+    monkeypatch.setattr(triggers, "digest_candidate", flaky)
+    notifier._tick_safely()
+    assert sender.sent == []
+    notifier._tick_safely()
+    assert len(sender.sent) == 1
+
+
+@pytest.mark.parametrize("change", ["mute_merchant", "mute_account", "alerts_off"])
+def test_a_flush_honours_settings_changed_while_queued(engine, cipher, item, change):
+    clock = Clock(at(2026, 11, 29, 23))
+    notifier, sender = make_notifier(engine, cipher, clock)
+    add_device(engine, cipher)
+    save_prefs(engine, types=frozenset({"alerts"}))
+    add_txns(engine, item, charge("tv", "TV Store", 900.0))
+    notifier.evaluate()
+    with engine.connect() as c:
+        assert len(notify_repo.queued(c)) == 1
+        account_id = c.execute(select(accounts.c.plaid_account_id)).scalar_one()
+    changed = {"mute_merchant": dict(types=frozenset({"alerts"}),
+                                     muted_merchants=frozenset({"TV Store"})),
+               "mute_account": dict(types=frozenset({"alerts"}),
+                                    muted_accounts=frozenset({account_id})),
+               "alerts_off": dict(types=frozenset({"bills"}))}[change]
+    save_prefs(engine, **changed)
+    clock.now = at(2026, 11, 30, 7)
+    notifier.tick()
+    assert sender.sent == []
+    with engine.connect() as c:
+        assert notify_repo.queued(c) == []
+    assert len(sent(engine)) == 1  # still recorded, so it is never pushed later
+
+
+def test_a_flush_skips_an_unreadable_queued_payload(engine, cipher, item):
+    clock = Clock(at(2026, 11, 30, 7))
+    notifier, sender = make_notifier(engine, cipher, clock)
+    add_device(engine, cipher)
+    with engine.begin() as c:
+        notify_repo.enqueue(c, key="alert:x", type_="alerts", payload={"bad": 1},
+                            due_at="2026-11-30T07:00:00+00:00")
+    notifier.tick()
+    assert sender.sent == []
+    with engine.connect() as c:
+        assert notify_repo.queued(c) == []

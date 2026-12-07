@@ -32,6 +32,8 @@ class Candidate:
     key: str
     message: Message
     muted: bool = False
+    account_id: str | None = None  # what a mute is checked against, kept for the quiet queue
+    merchant: str | None = None
 
 
 def alert_candidates(conn: Connection, today: date, s: NotifySettings,
@@ -42,7 +44,8 @@ def alert_candidates(conn: Connection, today: date, s: NotifySettings,
     items = [it for it in rows.alert_list(conn, today, False, thresholds)["items"]
              if since <= date.fromisoformat(it["date"]) <= today]
     out = [Candidate(f"alert:{it['key']}", content.unusual_charge(it),
-                     s.is_muted(it["account_id"], it["merchant"])) for it in items]
+                     s.is_muted(it["account_id"], it["merchant"]),
+                     it["account_id"], it["merchant"]) for it in items]
     if s.over_limit_cents is not None:
         flagged = {it["key"].split(":", 1)[1] for it in items}
         for t in rows.txn_rows(conn, since):  # posted, visible accounts; positive = money out
@@ -50,7 +53,8 @@ def alert_candidates(conn: Connection, today: date, s: NotifySettings,
                     and t["id"] not in flagged:
                 out.append(Candidate(f"alert:over:{t['id']}",
                                      content.over_limit(t, s.over_limit_cents),
-                                     s.is_muted(t["account_id"], t["merchant"])))
+                                     s.is_muted(t["account_id"], t["merchant"]),
+                                     t["account_id"], t["merchant"]))
     return out
 
 

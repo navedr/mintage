@@ -126,8 +126,10 @@ class Notifier:
             due_at = iso(schedule.quiet_ends_at(s, local))
             with self._engine.begin() as conn:
                 for c in loud:
-                    notify_repo.enqueue(conn, key=c.key, type_=type_, payload=asdict(c.message),
-                                        due_at=due_at)
+                    notify_repo.enqueue(
+                        conn, key=c.key, type_=type_, due_at=due_at,
+                        payload={"message": asdict(c.message), "account_id": c.account_id,
+                                 "merchant": c.merchant})
             return
         self._send(type_, [c.message for c in loud])
 
@@ -161,17 +163,17 @@ class Notifier:
         if not schedule.is_quiet(s, local):
             self._flush(s, now)
         if self._bills_day != today and schedule.due(local, s.bill_time):
-            self._bills_day = today
             with self._engine.connect() as conn:
                 bills = triggers.bill_candidates(conn, today, s)
             self._dispatch("bills", bills, s, now)
+            self._bills_day = today  # only once it ran, so a failure retries on the next tick
         if (self._digest_day != today and local.weekday() == s.digest_day
                 and schedule.due(local, s.digest_time)):
-            self._digest_day = today
             with self._engine.connect() as conn:
                 digest = triggers.digest_candidate(conn, today,
                                                    store_settings.load_thresholds(conn))
             self._dispatch("digest", [digest], s, now)
+            self._digest_day = today
 
     def _flush(self, s: NotifySettings, now: datetime) -> None:
         """Sends what quiet hours held: connection problems that resolved meanwhile are
@@ -188,9 +190,18 @@ class Notifier:
             if r["type"] == "connection" and r["key"] not in still_broken:
                 continue
             try:
-                messages.append(Message(**json.loads(r["payload"])))
-            except (TypeError, ValueError):
+                data = json.loads(r["payload"])
+                msg = Message(**data["message"])
+                account_id, merchant = data.get("account_id"), data.get("merchant")
+            except (TypeError, ValueError, KeyError, AttributeError):
+                log.error("queued notification unreadable",
+                          extra={"event": "notify", "error_code": "bad_queue_payload"})
                 continue
+            # Settings may have changed overnight: switched-off types and muted subjects are
+            # dropped (their keys stay recorded, so they are never pushed later).
+            if msg.type not in s.types or s.is_muted(account_id, merchant):
+                continue
+            messages.append(msg)
         if len(messages) > SUMMARY_OVER:
             counts: dict[str, int] = {}
             for m in messages:
