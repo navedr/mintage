@@ -318,3 +318,53 @@ export type EmailAccount = {
   created_at: string;
 };
 export type EmailAccounts = { enabled: boolean; accounts: EmailAccount[] };
+
+export type NotifyType = "alerts" | "connection" | "bills" | "digest";
+
+export type PushDevice = {
+  id: number;
+  name: string;
+  types: NotifyType[];
+  created_at: string;
+  last_success_at: string | null;
+  failures: number;
+  disabled_reason: string | null;
+};
+
+export type NotificationsStatus =
+  | { enabled: false }
+  | { enabled: true; public_key: string; this_session_remembered: boolean; devices: PushDevice[] };
+
+export type NotifySettings = {
+  types: NotifyType[];
+  bill_lead_days: 0 | 1 | 3;
+  bill_time: string;
+  digest_day: number; // 0 = Monday … 6 = Sunday
+  digest_time: string;
+  quiet_hours: { enabled: boolean; start: string; end: string };
+  timezone: string | null;
+  over_limit_cents: number | null;
+  muted_accounts: string[];
+  muted_merchants: string[];
+};
+
+export type AlertThresholds = {
+  large_factor: number;
+  new_merchant_min_cents: number;
+  duplicate_min_cents: number;
+};
+export type AlertThresholdsPayload = AlertThresholds & { defaults: AlertThresholds };
+
+export type RememberedDevice = {
+  id: number;
+  name: string;
+  created_at: string;
+  last_used_at: string;
+  current: boolean;
+};
+
+export type PushSubscriptionBody = {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  types?: NotifyType[];
+};

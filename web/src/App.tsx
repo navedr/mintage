@@ -16,6 +16,7 @@ const TransactionsPage = lazy(() => import("@/pages/TransactionsPage").then((m) 
 const BanksPage = lazy(() => import("@/pages/BanksPage").then((m) => ({ default: m.BanksPage })));
 const AccountsPage = lazy(() => import("@/pages/AccountsPage").then((m) => ({ default: m.AccountsPage })));
 const EmailPage = lazy(() => import("@/pages/EmailPage").then((m) => ({ default: m.EmailPage })));
+const NotificationsPage = lazy(() => import("@/pages/NotificationsPage").then((m) => ({ default: m.NotificationsPage })));
 const HistoryPage = lazy(() => import("@/pages/HistoryPage").then((m) => ({ default: m.HistoryPage })));
 const SettingsPage = lazy(() => import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 
@@ -42,6 +43,7 @@ export function AppRoutes() {
           <Route path="banks" element={<BanksPage />} />
           <Route path="accounts" element={<AccountsPage />} />
           <Route path="email" element={<EmailPage />} />
+          <Route path="notifications" element={<NotificationsPage />} />
           <Route path="history" element={<HistoryPage />} />
           <Route path="rules" element={<SettingsPage />} />
         </Route>

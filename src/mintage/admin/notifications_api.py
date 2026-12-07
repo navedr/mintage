@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 
 from fastmcp import FastMCP
+from sqlalchemy import Connection, select
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -15,7 +16,17 @@ from mintage.admin.deps import AdminDeps, api_guard, json_error
 from mintage.admin.sessions import device_name
 from mintage.clock import iso
 from mintage.notify.push import TEST_MESSAGE, PushError, parse_subscription
+from mintage.notify.settings import (
+    NotifySettingsError,
+    load_notify_settings,
+    parse_settings,
+    save_notify_settings,
+    to_dict,
+)
 from mintage.store import notify_repo
+from mintage.store.queries import MERCHANT_KEY
+from mintage.store.schema import accounts as accounts_table
+from mintage.store.schema import transactions as transactions_table
 
 log = logging.getLogger("mintage.admin")
 TYPES_ERROR = "Choose notification types from alerts, connection, bills and digest."
@@ -39,6 +50,17 @@ def device_json(row) -> dict:
     return {"id": row["id"], "name": row["name"], "types": notify_repo.device_types(row),
             "created_at": row["created_at"], "last_success_at": row["last_success_at"],
             "failures": row["failures"], "disabled_reason": row["disabled_reason"]}
+
+
+def _account_exists(conn: Connection, account_id: str) -> bool:
+    return conn.execute(select(accounts_table.c.plaid_account_id)
+                        .where(accounts_table.c.plaid_account_id == account_id)).first() is not None
+
+
+def _merchant_exists(conn: Connection, merchant: str) -> bool:
+    """A mute key must be a merchant as Mintage shows it (merchant name, else description)."""
+    return conn.execute(select(transactions_table.c.plaid_transaction_id)
+                        .where(MERCHANT_KEY == merchant).limit(1)).first() is not None
 
 
 def register_notifications_api(mcp: FastMCP, deps: AdminDeps) -> None:
@@ -131,3 +153,28 @@ def register_notifications_api(mcp: FastMCP, deps: AdminDeps) -> None:
             return json_error(404, "unknown_push_device")
         deps.push.submit(deps.push.deliver_to, device_id, TEST_MESSAGE)  # never on this request
         return JSONResponse({"queued": True}, status_code=202)
+
+    @mcp.custom_route("/admin/api/notifications/settings", methods=["GET"])
+    async def get_settings(request: Request):
+        guard = api_guard(deps, request, mutate=False)
+        if isinstance(guard, JSONResponse):
+            return guard
+        with deps.engine.connect() as conn:
+            return JSONResponse(to_dict(load_notify_settings(conn)))
+
+    @mcp.custom_route("/admin/api/notifications/settings", methods=["PUT"])
+    async def put_settings(request: Request):
+        guard = api_guard(deps, request, mutate=True)
+        if isinstance(guard, JSONResponse):
+            return guard
+        body = await _json(request)
+        with deps.engine.connect() as conn:
+            try:
+                s = parse_settings(body, account_exists=lambda a: _account_exists(conn, a),
+                                   merchant_exists=lambda m: _merchant_exists(conn, m))
+            except NotifySettingsError as exc:
+                return json_error(400, str(exc))
+        with deps.engine.begin() as conn:
+            save_notify_settings(conn, s, iso(deps.clock()))
+        log.info("notification settings saved", extra={"event": "settings"})
+        return JSONResponse(to_dict(s))

@@ -1,6 +1,8 @@
 import type {
-  Alerts, CategoryDetail, Dashboard, EmailAccounts, Investments, LinkTokenRequest, Merchant, NetWorth,
-  NetWorthRange, Overview, Recurring, SettingsPayload, SettingsUpdate, Spending, TxnPage,
+  AlertThresholds, AlertThresholdsPayload, Alerts, CategoryDetail, Dashboard, EmailAccounts,
+  Investments, LinkTokenRequest, Merchant, NetWorth, NetWorthRange, NotificationsStatus,
+  NotifySettings, NotifyType, Overview, PushSubscriptionBody, Recurring, RememberedDevice,
+  SettingsPayload, SettingsUpdate, Spending, TxnPage,
 } from "./types";
 
 export class ApiError extends Error {
@@ -39,7 +41,7 @@ async function token(): Promise<string> {
   return csrf;
 }
 
-async function mutate<T>(path: string, method: "POST" | "PUT", body?: unknown): Promise<T> {
+async function mutate<T>(path: string, method: "POST" | "PUT" | "DELETE", body?: unknown): Promise<T> {
   return request<T>(path, {
     method,
     headers: { "Content-Type": "application/json", "X-CSRF-Token": await token() },
@@ -97,6 +99,24 @@ export const api = {
   setEmailHidden: (id: number, hidden: boolean) =>
     mutate<{ ok: true }>(`/admin/api/email/${id}/hidden`, "POST", { hidden }),
   removeEmail: (id: number) => mutate<{ ok: true }>(`/admin/api/email/${id}/remove`, "POST"),
+  notifications: () => request<NotificationsStatus>("/admin/api/notifications"),
+  addPushDevice: (sub: PushSubscriptionBody) =>
+    mutate<{ id: number }>("/admin/api/notifications/devices", "POST", sub),
+  setPushDeviceTypes: (id: number, types: NotifyType[]) =>
+    mutate<{ ok: true }>(`/admin/api/notifications/devices/${id}`, "POST", { types }),
+  removePushDevice: (id: number) =>
+    mutate<{ ok: true }>(`/admin/api/notifications/devices/${id}`, "DELETE"),
+  testPushDevice: (id: number) =>
+    mutate<{ queued: true }>(`/admin/api/notifications/devices/${id}/test`, "POST"),
+  notifySettings: () => request<NotifySettings>("/admin/api/notifications/settings"),
+  saveNotifySettings: (s: NotifySettings) =>
+    mutate<NotifySettings>("/admin/api/notifications/settings", "PUT", s),
+  alertThresholds: () => request<AlertThresholdsPayload>("/admin/api/alert-thresholds"),
+  saveAlertThresholds: (t: AlertThresholds) =>
+    mutate<AlertThresholdsPayload>("/admin/api/alert-thresholds", "PUT", t),
+  devices: () => request<{ devices: RememberedDevice[] }>("/admin/api/devices"),
+  signOutDevice: (id: number) =>
+    mutate<{ ok: true; signed_out_current: boolean }>(`/admin/api/devices/${id}/sign-out`, "POST"),
   logout: () => mutate<{ ok: true }>("/admin/api/logout", "POST"),
 };
 
@@ -114,6 +134,8 @@ export const ERROR_TEXT: Record<string, string> = {
   unknown_merchant: "There are no transactions from that merchant.",
   unknown_email_account: "That Gmail account is no longer connected. Reload the page to see the current list.",
   too_many_pending: "Too many Gmail sign-ins were started. Wait ten minutes and try again.",
+  unknown_push_device: "That device no longer gets notifications. Reload the page to see the current list.",
+  unknown_device: "That device is already signed out. Reload the page to see the current list.",
   missing_public_token: "Plaid didn't return a bank connection. Try linking the bank again.",
 };
 

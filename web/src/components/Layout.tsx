@@ -1,6 +1,6 @@
 import { type ReactNode, Suspense, useId, useState } from "react";
 import {
-  ChartArea, Landmark, ListChecks, LogOut, Mail, Menu, PieChart, Receipt, Repeat, SlidersHorizontal,
+  Bell, ChartArea, Landmark, ListChecks, LogOut, Mail, Menu, PieChart, Receipt, Repeat, SlidersHorizontal,
   TrendingUp, Wallet, X,
 } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
@@ -21,6 +21,7 @@ export const SETTINGS_LINKS = [
   { to: "/settings/banks", label: "Banks", icon: Landmark },
   { to: "/settings/accounts", label: "Accounts", icon: Wallet },
   { to: "/settings/email", label: "Email", icon: Mail },
+  { to: "/settings/notifications", label: "Notifications", icon: Bell },
   { to: "/settings/history", label: "Sync history", icon: ListChecks },
   { to: "/settings/rules", label: "Spending rules", icon: SlidersHorizontal },
 ];

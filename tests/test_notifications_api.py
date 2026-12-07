@@ -162,3 +162,33 @@ def test_first_device_records_a_baseline_instead_of_pushing_old_alerts(ctx, engi
             "alert:new_merchant:tv"}
     deps.notifier.evaluate()
     assert sender.sent == []
+
+
+def test_notification_settings_api(ctx, engine, cipher):
+    client, _, session, _ = ctx
+    item = seed_item(engine, cipher)
+    with engine.begin() as c:
+        repo.apply_sync(c, item_id=item, accounts=[plaid_account()], modified=[], removed=[],
+                        cursor="c", now="2026-11-29T01:00:00+00:00",
+                        added=[plaid_txn(transaction_id="n1", merchant_name="Netflix")])
+    body = client.get("/admin/api/notifications/settings").json()
+    assert body["quiet_hours"] == {"enabled": True, "start": "22:00", "end": "07:00"}
+    assert body["timezone"] is None and body["bill_time"] == "08:00"
+    new = {**body, "timezone": "America/New_York", "bill_time": "09:30",
+           "muted_accounts": ["acc-1"], "muted_merchants": ["Netflix"]}
+    r = client.put("/admin/api/notifications/settings", json=new, headers=h(session))
+    assert r.status_code == 200 and r.json() == new
+    assert client.get("/admin/api/notifications/settings").json() == new
+    for patch, message in (({"muted_accounts": ["acc-404"]}, "muted accounts"),
+                           ({"muted_merchants": ["Nobody"]}, "muted merchants"),
+                           ({"timezone": "Nowhere/City"}, "time zone"),
+                           ({"bill_time": "25:00"}, "bill reminder time")):
+        bad = client.put("/admin/api/notifications/settings", json={**new, **patch},
+                         headers=h(session))
+        assert bad.status_code == 400 and message in bad.json()["error"], patch
+    assert client.put("/admin/api/notifications/settings", json=new).status_code == 403
+
+
+def test_settings_routes_need_push(settings, engine, cipher):
+    client, _, _, _ = build(settings, engine, cipher, enabled=False)
+    assert client.get("/admin/api/notifications/settings").status_code == 404
