@@ -8,3 +8,11 @@ export function isStandalone(): boolean {
   return typeof window.matchMedia === "function"
     && window.matchMedia("(display-mode: standalone)").matches;
 }
+
+/** Installs the worker that caches the app's own code. Production builds only. */
+export function registerServiceWorker(): void {
+  if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register(WORKER_URL, { scope: "/admin/" }).catch(() => undefined);
+  });
+}

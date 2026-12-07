@@ -210,3 +210,28 @@ def test_email_routes_only_when_configured(env, dist):
         r = c.get("/admin/google/callback", follow_redirects=False)
         assert r.status_code == 303 and r.headers["location"] == "/admin/login"
 
+
+
+def test_manifest_route(client):
+    r = client.get("/admin/manifest.webmanifest")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/manifest+json")
+    assert r.headers["cache-control"] == "no-cache"
+    assert r.headers["content-security-policy"] == ADMIN_CSP
+    m = r.json()
+    assert (m["name"], m["short_name"], m["display"]) == ("Mintage", "Mintage", "standalone")
+    assert (m["start_url"], m["scope"]) == ("/admin/dashboard", "/admin/")
+    assert m["theme_color"] == "#f4f7f2" and m["background_color"] == "#f4f7f2"
+    sizes = {(i["sizes"], i.get("purpose", "any")) for i in m["icons"]}
+    assert sizes == {("192x192", "any"), ("512x512", "any"), ("512x512", "maskable")}
+    assert all(i["src"].startswith("/admin/assets/icons-v1/") for i in m["icons"])
+
+
+def test_worker_route_is_not_swallowed_by_the_spa(client, dist):
+    assert client.get("/admin/sw.js").status_code == 404  # not built: no index.html fallback
+    (dist / "sw.js").write_text("self.addEventListener('push', () => {});")
+    r = client.get("/admin/sw.js")
+    assert r.status_code == 200 and "addEventListener" in r.text
+    assert "javascript" in r.headers["content-type"]
+    assert r.headers["cache-control"] == "no-cache"
+    assert r.headers["content-security-policy"] == ADMIN_CSP
