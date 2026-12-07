@@ -13,7 +13,7 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Respon
 DEFAULT_DIST = Path(str(files("mintage").joinpath("web_dist")))
 NOT_BUILT = ("<h1>Mintage admin UI is not built</h1>"
              "<p>Run <code>npm run build</code> in <code>web/</code>.</p>")
-ICONS = "/admin/assets/icons-v1"
+ICONS = "/admin/assets/icons-v2"
 PAPER = "#f4f7f2"  # --paper in web/src/globals.css (light theme)
 MANIFEST = {
     "id": "/admin/", "name": "Mintage", "short_name": "Mintage",

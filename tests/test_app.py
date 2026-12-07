@@ -224,7 +224,7 @@ def test_manifest_route(client):
     assert m["theme_color"] == "#f4f7f2" and m["background_color"] == "#f4f7f2"
     sizes = {(i["sizes"], i.get("purpose", "any")) for i in m["icons"]}
     assert sizes == {("192x192", "any"), ("512x512", "any"), ("512x512", "maskable")}
-    assert all(i["src"].startswith("/admin/assets/icons-v1/") for i in m["icons"])
+    assert all(i["src"].startswith("/admin/assets/icons-v2/") for i in m["icons"])
 
 
 def test_worker_route_is_not_swallowed_by_the_spa(client, dist):

@@ -8,7 +8,7 @@ const route = (path: string, mode = "cors", method = "GET") =>
 describe("routeFor", () => {
   it("caches hashed assets and serves the page shell", () => {
     expect(route("/admin/assets/index-3dTk9V3B.js")).toBe("asset");
-    expect(route("/admin/assets/icons-v1/pwa-192x192.png")).toBe("asset");
+    expect(route("/admin/assets/icons-v2/pwa-192x192.png")).toBe("asset");
     expect(route("/admin/dashboard", "navigate")).toBe("shell");
     expect(route("/admin", "navigate")).toBe("shell");
     expect(route("/admin/settings/notifications?x=1", "navigate")).toBe("shell");

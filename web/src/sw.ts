@@ -9,7 +9,7 @@ const MANIFEST = self.__WB_MANIFEST;
 const CACHE = cacheName(MANIFEST);
 const SHELL = new URL("index.html", self.location.href).href; // /admin/index.html
 const PRECACHE = MANIFEST.map((e) => new URL(e.url, self.location.href).href);
-const ICON = "/admin/assets/icons-v1/pwa-192x192.png";
+const ICON = "/admin/assets/icons-v2/pwa-192x192.png";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)));
