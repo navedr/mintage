@@ -214,8 +214,9 @@ function TimingForm({ settings }: { settings: NotifySettings }) {
       return;
     }
     // Mutes are saved on their own below; keep the stored ones.
-    save.mutate({ ...draft, over_limit_cents: cents, muted_accounts: settings.muted_accounts,
-                  muted_merchants: settings.muted_merchants });
+    // An empty time zone means this browser's (shown as the placeholder), never none.
+    save.mutate({ ...draft, timezone: draft.timezone ?? browserZone(), over_limit_cents: cents,
+                  muted_accounts: settings.muted_accounts, muted_merchants: settings.muted_merchants });
   }
 
   return (

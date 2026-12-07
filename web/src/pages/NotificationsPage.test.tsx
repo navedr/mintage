@@ -27,9 +27,9 @@ const ON: NotificationsStatus = {
 };
 const DAY = "2026-12-06T09:00:00+00:00";
 
-function renderWith(status: NotificationsStatus) {
+function renderWith(status: NotificationsStatus, settings: NotifySettings = SETTINGS) {
   vi.spyOn(apiModule.api, "notifications").mockResolvedValue(status);
-  vi.spyOn(apiModule.api, "notifySettings").mockResolvedValue(SETTINGS);
+  vi.spyOn(apiModule.api, "notifySettings").mockResolvedValue(settings);
   vi.spyOn(apiModule.api, "alertThresholds").mockResolvedValue({ ...LIMITS, defaults: LIMITS });
   vi.spyOn(apiModule.api, "devices").mockResolvedValue({ devices: [
     { id: 1, name: "iPhone · Safari", created_at: DAY, last_used_at: DAY, current: true },
@@ -137,6 +137,19 @@ describe("NotificationsPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save notification settings" }));
     await waitFor(() => expect(save).toHaveBeenCalledWith(
       expect.objectContaining({ bill_time: "09:30" })));
+  });
+
+  it("saves the browser's time zone when the time zone field is cleared", async () => {
+    const browser = Intl.DateTimeFormat().resolvedOptions();
+    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
+      .mockReturnValue({ ...browser, timeZone: "Europe/Paris" });
+    const save = vi.spyOn(apiModule.api, "saveNotifySettings").mockResolvedValue(SETTINGS);
+    renderWith(ON, { ...SETTINGS, timezone: "America/New_York" });
+    const zone = await screen.findByLabelText("Time zone");
+    await userEvent.clear(zone);
+    await userEvent.click(screen.getByRole("button", { name: "Save notification settings" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ timezone: "Europe/Paris" })));
   });
 
   it("mutes an account", async () => {
