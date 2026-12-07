@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoginPage, loginNote } from "./LoginPage";
@@ -48,5 +49,30 @@ describe("loginNote", () => {
     expect(note("error=cancelled")).toMatch(/cancelled/);
     expect(note("error=failed")).toMatch(/didn't finish/);
     expect(note("error=whatever")).toBeNull();
+  });
+
+  function stubStandalone(on: boolean) {
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({
+      matches: on, addEventListener() {}, removeEventListener() {},
+    }));
+  }
+
+  it("offers Remember this device, ticked, only in the installed app", async () => {
+    stubStandalone(true);
+    renderAt("/login");
+    const box = screen.getByRole("checkbox", { name: "Remember this device" });
+    const link = screen.getByRole("link", { name: /sign in with github/i });
+    expect(box).toBeChecked();
+    expect(link).toHaveAttribute("href", "/admin/login/github?remember=1");
+    await userEvent.click(box);
+    expect(link).toHaveAttribute("href", "/admin/login/github");
+  });
+
+  it("doesn't offer it in a browser tab", () => {
+    stubStandalone(false);
+    renderAt("/login");
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.getByRole("link", { name: /sign in with github/i }))
+      .toHaveAttribute("href", "/admin/login/github");
   });
 });

@@ -117,6 +117,10 @@ admin_sessions = Table(
     Column("created_at", String, nullable=False),
     Column("last_seen_at", String, nullable=False),
     Column("expires_at", String, nullable=False),
+    # Added later, so nullable (init_db adds them to existing databases):
+    Column("id", Integer),  # surrogate id for the devices API; NULL on rows from before
+    Column("remembered", Boolean),  # NULL reads as False
+    Column("device_name", String),  # e.g. "iPhone · Safari", never the raw User-Agent
 )
 
 meta = Table(
