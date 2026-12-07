@@ -34,7 +34,7 @@ mintage-vapid-keys = "mintage.notify.vapid:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-mintage = ["web_dist/*", "web_dist/assets/*"]
+mintage = ["web_dist/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
