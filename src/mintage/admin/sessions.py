@@ -10,6 +10,7 @@ import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Literal
 
 from sqlalchemy import Connection, Engine, Integer, String, cast, delete, select, update
 
@@ -121,10 +122,11 @@ class SessionStore:
                          .values(last_seen_at=iso(now)))
             return AdminSession(row.id_hash, row.csrf_token, row.id, bool(row.remembered))
 
-    def remember(self, raw: str | None) -> bool:
+    def remember(self, raw: str | None) -> Literal["upgraded", "already"] | Literal[False]:
         """Upgrades a live session to a remembered one (the installed app does this after sign-in,
         since the flag does not survive iOS's GitHub round trip). Expiry is measured from
-        created_at. Returns False for a missing or expired session, which is never revived."""
+        created_at. Returns "upgraded" when it changed the row, "already" when it was remembered,
+        and False for a missing or expired session, which is never revived."""
         if not raw:
             return False
         id_hash = hash_session_id(raw)
@@ -137,12 +139,13 @@ class SessionStore:
             if _expired(row, now):
                 _delete_sessions(conn, admin_sessions.c.id_hash == id_hash)
                 return False
-            if not row.remembered:
-                conn.execute(update(admin_sessions).where(admin_sessions.c.id_hash == id_hash)
-                             .values(remembered=True, last_seen_at=iso(now),
-                                     expires_at=iso(parse_iso(row.created_at)
-                                                    + REMEMBER_ABSOLUTE_TTL)))
-        return True
+            if row.remembered:
+                return "already"
+            conn.execute(update(admin_sessions).where(admin_sessions.c.id_hash == id_hash)
+                         .values(remembered=True, last_seen_at=iso(now),
+                                 expires_at=iso(parse_iso(row.created_at)
+                                                + REMEMBER_ABSOLUTE_TTL)))
+        return "upgraded"
 
     def remembered_sessions(self) -> list[dict]:
         """Live remembered sessions, most recently used first."""

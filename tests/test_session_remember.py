@@ -3,11 +3,14 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastmcp import FastMCP
+from sqlalchemy import select
 from starlette.testclient import TestClient
 
 from mintage.admin.api import register_admin_api
 from mintage.admin.deps import AdminDeps
 from mintage.admin.sessions import SESSION_COOKIE, SessionStore
+from mintage.clock import iso
+from mintage.store.schema import admin_sessions
 from tests.fakes import FakeGateway, FakeGitHub, InlineExecutor, RecordingSync
 
 ORIGIN = "https://testserver"
@@ -62,14 +65,36 @@ def test_upgrade_makes_the_session_remembered(ctx, caplog):
     assert deps.sessions.lookup(raw) is None
 
 
-def test_expires_ninety_days_after_creation_not_after_upgrade(ctx):
+def test_expires_ninety_days_after_creation_not_after_upgrade(ctx, engine):
     client, deps, session, clock, raw = ctx
+    created = clock.now
     clock.now += timedelta(minutes=20)
     assert client.post(URL, headers=h(session)).status_code == 200
-    for _ in range(3):
+    with engine.connect() as conn:
+        row = conn.execute(select(admin_sessions)).one()
+    assert row.expires_at == iso(created + timedelta(days=90))
+    for _ in range(3):  # kept in use: day 87
         clock.now += timedelta(days=29)
         assert deps.sessions.lookup(raw) is not None
-    clock.now += timedelta(days=3)  # day 90 plus 20 minutes
+    clock.now = created + timedelta(days=90, minutes=10)  # before upgrade + 90 days
+    assert deps.sessions.lookup(raw) is None
+
+
+def test_remember_twice_keeps_expiry(ctx, engine):
+    _, deps, _, clock, raw = ctx
+    assert deps.sessions.remember(raw) == "upgraded"
+    with engine.connect() as conn:
+        first = conn.execute(select(admin_sessions.c.expires_at)).scalar_one()
+    clock.now += timedelta(days=5)
+    assert deps.sessions.remember(raw) == "already"
+    with engine.connect() as conn:
+        assert conn.execute(select(admin_sessions.c.expires_at)).scalar_one() == first
+
+
+def test_idle_ordinary_session_is_not_revived(ctx):
+    _, deps, _, clock, raw = ctx
+    clock.now += timedelta(minutes=31)
+    assert deps.sessions.remember(raw) is False
     assert deps.sessions.lookup(raw) is None
 
 

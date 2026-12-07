@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
@@ -9,9 +10,12 @@ function Broken(): never {
   throw new TypeError("Failed to fetch dynamically imported module");
 }
 
+let client = new QueryClient();
+
 function renderAt(url: string) {
+  client = new QueryClient();
   render(
-    <MemoryRouter initialEntries={[url]}>
+    <QueryClientProvider client={client}><MemoryRouter initialEntries={[url]}>
       <Routes>
         <Route element={<Layout />}>
           <Route path="dashboard" element={<p>overview body</p>} />
@@ -22,7 +26,7 @@ function renderAt(url: string) {
           </Route>
         </Route>
       </Routes>
-    </MemoryRouter>,
+    </MemoryRouter></QueryClientProvider>,
   );
 }
 
@@ -183,8 +187,11 @@ describe("Layout remembered-session upgrade", () => {
   }
 
   it("upgrades in the installed app when remembered is false and the choice isn't 0", async () => {
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
     const { remember } = setup({ standalone: true, pref: "1", remembered: false });
     await waitFor(() => expect(remember).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(invalidate.mock.calls.map((c) => c[0]?.queryKey))
+      .toEqual([["notifications"], ["devices"]]));
   });
 
   it("upgrades when no choice was stored", async () => {

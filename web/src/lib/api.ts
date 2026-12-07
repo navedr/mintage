@@ -118,7 +118,11 @@ export const api = {
   devices: () => request<{ devices: RememberedDevice[] }>("/admin/api/devices"),
   signOutDevice: (id: number) =>
     mutate<{ ok: true; signed_out_current: boolean }>(`/admin/api/devices/${id}/sign-out`, "POST"),
-  session: () => request<SessionInfo>("/admin/api/session"),
+  session: async () => {
+    const info = await request<SessionInfo>("/admin/api/session");
+    csrf = info.csrf;
+    return info;
+  },
   /** The installed app upgrades its own session to a remembered one after sign-in. */
   rememberSession: () => mutate<{ remembered: true }>("/admin/api/session/remember", "POST"),
   logout: () => mutate<{ ok: true }>("/admin/api/logout", "POST"),

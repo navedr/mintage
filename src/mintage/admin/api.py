@@ -49,12 +49,13 @@ def register_admin_api(mcp: FastMCP, deps: AdminDeps) -> None:
         if isinstance(guard, JSONResponse):
             return guard
         raw = request.cookies.get(SESSION_COOKIE)
-        if not deps.sessions.remember(raw):
+        outcome = deps.sessions.remember(raw)
+        if not outcome:
             return json_error(401, "session_expired")
         resp = JSONResponse({"remembered": True})
         resp.set_cookie(SESSION_COOKIE, raw, max_age=int(REMEMBER_ABSOLUTE_TTL.total_seconds()),
                         secure=True, httponly=True, samesite="lax", path="/")
-        if not guard.remembered:
+        if outcome == "upgraded":
             log.info("admin login", extra={"event": "admin_login", "reason": "remembered_upgrade"})
         return resp
 
