@@ -1,0 +1,144 @@
+from datetime import UTC, datetime
+
+import pytest
+from fastmcp import FastMCP
+from sqlalchemy import select
+from starlette.testclient import TestClient
+
+from mintage.admin.deps import AdminDeps
+from mintage.admin.notifications_api import register_notifications_api
+from mintage.admin.sessions import SESSION_COOKIE, SessionStore
+from mintage.config import load_settings
+from mintage.notify.push import PushService
+from mintage.store import notify_repo
+from mintage.store.schema import push_devices
+from tests.fakes import FakeGateway, FakeGitHub, InlineExecutor, RecordingSync
+from tests.push_fakes import FCM, Clock, FakePushSender, subscription, vapid_env
+
+NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+IPHONE_APP = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15"
+              " (KHTML, like Gecko) Mobile/15E148")
+
+
+def build(settings, engine, cipher, *, enabled=True):
+    clock = Clock(NOW)
+    sender = FakePushSender()
+    push = (PushService(engine, cipher, sender, clock, executor=InlineExecutor())
+            if enabled else None)
+    deps = AdminDeps(settings=settings, engine=engine, sessions=SessionStore(engine, clock),
+                     github=FakeGitHub(), gateway=FakeGateway(), sync=RecordingSync(),
+                     cipher=cipher, executor=InlineExecutor(), clock=clock, push=push)
+    mcp = FastMCP("t")
+    register_notifications_api(mcp, deps)
+    client = TestClient(mcp.http_app(path="/mcp"), base_url="https://testserver")
+    raw, session = deps.sessions.create(remember=True, device="iPhone · Safari")
+    client.cookies.set(SESSION_COOKIE, raw)
+    return client, deps, session, sender
+
+
+@pytest.fixture
+def ctx(env, engine, cipher):
+    return build(load_settings(vapid_env(env)), engine, cipher)
+
+
+def h(session):
+    return {"origin": "https://testserver", "x-csrf-token": session.csrf_token}
+
+
+def test_off_reports_enabled_false_and_registers_nothing_else(settings, engine, cipher):
+    client, _, session, _ = build(settings, engine, cipher, enabled=False)
+    assert client.get("/admin/api/notifications").json() == {"enabled": False}
+    r = client.post("/admin/api/notifications/devices", json=subscription(), headers=h(session))
+    assert r.status_code == 404
+
+
+def test_subscribe_stores_encrypted_keys_and_lists_no_endpoint(ctx, engine, cipher):
+    client, deps, session, _ = ctx
+    r = client.post("/admin/api/notifications/devices", json=subscription(),
+                    headers={**h(session), "user-agent": IPHONE_APP})
+    assert r.status_code == 201
+    device_id = r.json()["id"]
+    with engine.connect() as c:
+        row = c.execute(select(push_devices)).mappings().one()
+    assert row["id"] == device_id and row["session_id"] == session.id
+    assert row["name"] == "iPhone · Safari" and "p256dh" not in row["keys_enc"]
+    assert "p256dh" in cipher.decrypt(row["keys_enc"])
+    body = client.get("/admin/api/notifications").json()
+    assert body["enabled"] is True and body["this_session_remembered"] is True
+    assert body["public_key"] == deps.settings.vapid_public_key
+    assert body["devices"] == [{
+        "id": device_id, "name": "iPhone · Safari",
+        "types": ["alerts", "connection", "bills", "digest"],
+        "created_at": "2026-11-29T12:00:00+00:00", "last_success_at": None, "failures": 0,
+        "disabled_reason": None}]
+    assert FCM not in client.get("/admin/api/notifications").text
+
+
+def test_same_endpoint_updates_its_row(ctx, engine):
+    client, _, session, _ = ctx
+    first = client.post("/admin/api/notifications/devices", json=subscription(),
+                        headers=h(session)).json()["id"]
+    again = client.post("/admin/api/notifications/devices",
+                        json=subscription(types=["bills"]), headers=h(session)).json()["id"]
+    assert again == first
+    with engine.connect() as c:
+        assert notify_repo.count_devices(c) == 1
+        assert notify_repo.device_types(notify_repo.get_device(c, first)) == ["bills"]
+
+
+@pytest.mark.parametrize("body,message", [
+    (subscription("https://evil.example/push"), "push service"),
+    (subscription("http://fcm.googleapis.com/fcm/send/x"), "push service"),
+    ({"endpoint": FCM, "keys": {"p256dh": "short", "auth": "short"}}, "keys"),
+    (subscription(types=["alerts", "everything"]), "notification types"),
+    (["not", "an", "object"], "JSON object"),
+])
+def test_subscribe_validates(ctx, body, message):
+    client, _, session, _ = ctx
+    r = client.post("/admin/api/notifications/devices", json=body, headers=h(session))
+    assert r.status_code == 400 and message in r.json()["error"]
+
+
+def test_session_without_an_id_must_sign_in_again(ctx, engine):
+    client, deps, _, _ = ctx
+    from mintage.admin.sessions import AdminSession, hash_session_id
+    from mintage.store.schema import admin_sessions
+    with engine.begin() as c:  # a session row from before the id column existed
+        c.execute(admin_sessions.insert().values(
+            id_hash=hash_session_id("old"), csrf_token="tok",
+            created_at="2026-11-29T12:00:00+00:00",
+            last_seen_at="2026-11-29T12:00:00+00:00", expires_at="2026-11-29T20:00:00+00:00"))
+    client.cookies.set(SESSION_COOKIE, "old")
+    old = AdminSession(hash_session_id("old"), "tok")
+    r = client.post("/admin/api/notifications/devices", json=subscription(), headers=h(old))
+    assert r.status_code == 400 and "Sign in again" in r.json()["error"]
+    assert client.get("/admin/api/notifications").json()["this_session_remembered"] is False
+
+
+def test_writes_need_csrf(ctx):
+    client, _, _, _ = ctx
+    assert client.post("/admin/api/notifications/devices", json=subscription()).status_code == 403
+    assert client.delete("/admin/api/notifications/devices/1").status_code == 403
+    client.cookies.clear()
+    assert client.get("/admin/api/notifications").status_code == 401
+
+
+def test_types_delete_and_test_send(ctx, engine):
+    client, _, session, sender = ctx
+    device = client.post("/admin/api/notifications/devices", json=subscription(),
+                         headers=h(session)).json()["id"]
+    r = client.post(f"/admin/api/notifications/devices/{device}", json={"types": ["digest"]},
+                    headers=h(session))
+    assert r.json() == {"ok": True}
+    bad = client.post(f"/admin/api/notifications/devices/{device}", json={"types": "digest"},
+                      headers=h(session))
+    assert bad.status_code == 400
+    r = client.post(f"/admin/api/notifications/devices/{device}/test", headers=h(session))
+    assert r.status_code == 202 and r.json() == {"queued": True}
+    assert sender.titles == ["Mintage test notification"]  # sent although types = digest only
+    assert client.post("/admin/api/notifications/devices/999/test",
+                       headers=h(session)).status_code == 404
+    assert client.delete(f"/admin/api/notifications/devices/{device}",
+                         headers=h(session)).json() == {"ok": True}
+    assert client.delete(f"/admin/api/notifications/devices/{device}",
+                         headers=h(session)).status_code == 404

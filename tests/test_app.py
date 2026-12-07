@@ -235,3 +235,20 @@ def test_worker_route_is_not_swallowed_by_the_spa(client, dist):
     assert "javascript" in r.headers["content-type"]
     assert r.headers["cache-control"] == "no-cache"
     assert r.headers["content-security-policy"] == ADMIN_CSP
+
+
+def test_push_routes_only_when_configured(env, dist):
+    from mintage.config import load_settings
+    from tests.push_fakes import FakePushSender, vapid_env
+
+    off = create_app(load_settings(env), gateway=FakeGateway(), github=FakeGitHub(),
+                     executor=InlineExecutor(), web_dist=dist)
+    with TestClient(off, base_url="https://testserver") as c:
+        assert c.post("/admin/api/notifications/devices").status_code in (404, 405)
+        assert c.get("/admin/api/notifications").status_code == 401  # registered, signed out
+
+    on = create_app(load_settings(vapid_env(env)), gateway=FakeGateway(), github=FakeGitHub(),
+                    executor=InlineExecutor(), push_sender=FakePushSender(),
+                    push_executor=InlineExecutor(), web_dist=dist)
+    with TestClient(on, base_url="https://testserver") as c:
+        assert c.post("/admin/api/notifications/devices").status_code == 401

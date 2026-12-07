@@ -23,6 +23,7 @@ from mintage.admin.devices_api import register_devices_api
 from mintage.admin.email_api import register_email_api
 from mintage.admin.github import HttpGitHubOAuth
 from mintage.admin.insights_api import register_insights_api
+from mintage.admin.notifications_api import register_notifications_api
 from mintage.admin.sessions import SessionStore
 from mintage.admin.settings_api import register_settings_api
 from mintage.admin.spa import DEFAULT_DIST, register_spa
@@ -34,6 +35,7 @@ from mintage.gmail.gateway import GoogleGateway
 from mintage.gmail.service import EmailService
 from mintage.gmail.tools import register_email_tools
 from mintage.mcp_auth import RegistrationLimitMiddleware, build_auth, cull_loop
+from mintage.notify.push import PushService, WebPushSender
 from mintage.plaid_gateway import PlaidGateway
 from mintage.store.db import init_db, make_engine
 from mintage.sync import SyncEngine
@@ -122,8 +124,8 @@ async def _schedule_loop(interval_hours: float, sync: SyncEngine, executor) -> N
         await asyncio.sleep(interval_hours * 3600)
 
 
-def create_app(settings: Settings, *, gateway=None, github=None, google=None, executor=None,
-               clock: Callable[[], datetime] = utcnow,
+def create_app(settings: Settings, *, gateway=None, github=None, google=None, push_sender=None,
+               push_executor=None, executor=None, clock: Callable[[], datetime] = utcnow,
                web_dist: Path | None = None) -> Starlette:
     engine = make_engine(settings.database_url)
     init_db(engine)
@@ -138,6 +140,11 @@ def create_app(settings: Settings, *, gateway=None, github=None, google=None, ex
         google = google or GoogleGateway.from_settings(settings)
         email_service = EmailService(engine, google, cipher)
 
+    push = None
+    if settings.push_enabled:
+        sender = push_sender or WebPushSender(settings.vapid_private_key, settings.vapid_subject)
+        push = PushService(engine, cipher, sender, clock, executor=push_executor)
+
     auth, oauth_store = build_auth(settings)
     mcp = FastMCP("Mintage", auth=auth,
                   instructions=INSTRUCTIONS + (EMAIL_INSTRUCTIONS if email_service else ""))
@@ -147,13 +154,14 @@ def create_app(settings: Settings, *, gateway=None, github=None, google=None, ex
 
     deps = AdminDeps(settings=settings, engine=engine, sessions=SessionStore(engine, clock),
                      github=github, gateway=gateway, sync=sync, cipher=cipher,
-                     executor=executor, clock=clock, google=google)
+                     executor=executor, clock=clock, google=google, push=push)
     register_auth_routes(mcp, deps)
     register_admin_api(mcp, deps)
     register_settings_api(mcp, deps)
     register_insights_api(mcp, deps)
     register_email_api(mcp, deps)
     register_devices_api(mcp, deps)
+    register_notifications_api(mcp, deps)
     register_webhook_route(mcp, verifier=WebhookVerifier(gateway), engine=engine, sync=sync,
                            executor=executor)
 
@@ -195,6 +203,8 @@ def create_app(settings: Settings, *, gateway=None, github=None, google=None, ex
                         t.cancel()
                         with contextlib.suppress(asyncio.CancelledError):
                             await t
+                if push is not None:
+                    push.close()
 
     app.router.lifespan_context = lifespan
     return app

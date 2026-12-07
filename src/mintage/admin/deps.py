@@ -26,6 +26,7 @@ class AdminDeps:
     executor: object
     clock: Callable[[], datetime]
     google: object = None
+    push: object = None
 
 
 def current_session(deps: AdminDeps, request: Request) -> AdminSession | None:
