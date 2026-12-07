@@ -15,6 +15,7 @@ Mintage is a self-hosted, read-only server that gives Claude access to your own 
 - **Investments**: gain or loss per holding against cost basis, allocation by account and type, and dividends, interest, fees and contributions by month.
 - **Transactions**: every transaction the way your bank shows it, filterable by account, period, merchant, category and text. Every merchant name opens a page with its history.
 - **Email** (Settings): connect Gmail accounts, hide them from Claude, reconnect or remove them.
+- **Notifications** (Settings): install the app on your phone, get alerts for unusual charges, connection problems, upcoming bills and a weekly digest, and set what counts as unusual (shared with Worth a look and Claude).
 - **Settings**: link and fix banks, hide accounts from Claude, sync history, and the spending rules that decide what counts as spending or income.
 
 ## Safety model
@@ -25,8 +26,9 @@ Mintage is a self-hosted, read-only server that gives Claude access to your own 
 - **Tokens encrypted at rest.** Plaid access tokens are encrypted with Fernet (`TOKEN_ENCRYPTION_KEY`) before they are written to the database.
 - **One person.** Sign-in is GitHub OAuth, restricted to a single numeric GitHub user ID (`ALLOWED_GITHUB_USER_ID`).
 - **Admin hardening.** The admin UI uses a session cookie plus CSRF protection. Plaid webhook signatures are verified before a webhook is acted on.
-- **What leaves the server.** Mintage talks to Plaid (bank data), GitHub (sign-in), Google (Gmail API and sign-in, only when email is enabled) and, once per bank every 30 days, the bank's public website to fetch its icon when Plaid has no logo (HTTPS only, public addresses only, size- and time-limited). Nothing else is sent anywhere; no analytics.
-- **What is stored where.** Everything lives in `DATA_DIR` (`./data` in the compose example): accounts, balances, transactions, holdings and investment transactions, plus the encrypted Plaid tokens. Bank credentials never reach Mintage; they are entered only in Plaid Link. For Gmail, only an encrypted refresh token per account is stored; no mail is stored. Secrets live in your `.env`.
+- **What leaves the server.** Mintage talks to Plaid (bank data), GitHub (sign-in), Google (Gmail API and sign-in, only when email is enabled), the push service of each phone or browser you enable notifications on (Apple, Google, Mozilla or Microsoft; only when push is enabled; messages are end-to-end encrypted to the device) and, once per bank every 30 days, the bank's public website to fetch its icon when Plaid has no logo (HTTPS only, public addresses only, size- and time-limited). Nothing else is sent anywhere; no analytics.
+- **What is stored where.** Everything lives in `DATA_DIR` (`./data` in the compose example): accounts, balances, transactions, holdings and investment transactions, plus the encrypted Plaid tokens. Bank credentials never reach Mintage; they are entered only in Plaid Link. For Gmail, only an encrypted refresh token per account is stored; no mail is stored. For notifications: each device's push subscription (its keys encrypted with `TOKEN_ENCRYPTION_KEY`) and the keys of notifications already sent, never their text. Secrets live in your `.env`.
+- **Nothing financial on the phone.** The installed app caches only Mintage's own code (scripts, styles, fonts, the page shell). API responses, sign-in pages and MCP traffic always go to the server, so no balances or transactions are stored on the device.
 
 ## Plaid Trial plan: read this first
 
@@ -81,6 +83,33 @@ Email is off unless you set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 - **When an account breaks.** If Google stops accepting an account's token (password change, revoked access), that account is marked *Needs reconnecting* in Settings → Email, tools warn about it, and **Reconnect** fixes it. **Hide from Claude** leaves an account connected but invisible to every tool. **Remove** revokes Mintage's access at Google and deletes the stored token.
 - **New tools in an open chat.** Clients load a connector's tool list when a conversation starts. After you enable email, start a new conversation (or reconnect the connector) to see the email tools.
 
+## Phone app and notifications
+
+**Install the app.** On iPhone, open `BASE_URL/admin` in Safari, tap Share → **Add to Home Screen**, and open Mintage from the new icon. On Android, open it in Chrome and choose **Install app** (or Add to Home screen). When you sign in from the installed app, **Remember this device** keeps you signed in for 30 days after you last use it (you sign in with GitHub again at least every 90 days). Browser tabs keep the usual 30-minute idle / 8-hour limit. Settings → Notifications lists remembered devices and signs any of them out. Notifications belong to the sign-in that turned them on: signing out (or the sign-in expiring) stops them, so enable them from the installed app with Remember this device ticked.
+
+**Turn on notifications** (optional; off unless all three keys are set):
+
+1. Generate a key pair: `docker compose run --rm mintage mintage-vapid-keys`.
+2. Put the two printed lines in `.env`, plus `VAPID_SUBJECT=` a `mailto:` address or your `BASE_URL`. Keep the private key out of the repo, like your other secrets. Restart.
+3. In the installed app, open **Settings → Notifications → Enable on this device** and allow notifications. On iPhone this works only in the installed app, not in a Safari tab.
+4. **Send a test** to check it arrives.
+
+**What you get:**
+
+| Type | Example | When |
+| --- | --- | --- |
+| Unusual charge | "Unusual charge: Best Buy" · "$842.10 on Amex ••1004 · 5.0× your usual there" | As soon as a sync finds it (charges from the last 3 days) |
+| Charge over a limit | "Charge over $500: Delta" · "$612.40 on Visa ••2211" (tapping opens that transaction) | Same; off unless you set a limit |
+| Connection problem | "Chase needs you to log in again" · "Transactions stopped updating Dec 4" | When a bank or Gmail account needs you; once per problem. After you repair a bank's login, nothing is checked until the repair sync finishes, so there is no false "isn't syncing" alert |
+| Upcoming bill | "Netflix tomorrow" · "Usually $22.99 on Visa ••2211" | At 08:00, same day, 1 or 3 days before (default 1) |
+| Weekly digest | "Your week: $1,240 spent" · "18% under usual · top: Groceries $410 · 2 to review" | Sunday 18:00 |
+
+If a bill or digest run fails, the next check the same day retries it.
+
+Alerts and connection problems arriving during quiet hours (default 22:00-07:00) are held until they end. When they are released, more than three held messages of any type arrive as one "N notifications while you were away"; connection problems that were resolved meanwhile are dropped, and so are messages whose type you have since switched off or whose account or merchant you have since muted. Times follow the time zone saved when you first enable notifications (changeable in Settings). Each type can be turned off, each device can choose its types, and accounts or merchants can be muted (notifications only: they still show everywhere in the app). The "what counts as unusual" thresholds are shared with Worth a look and Claude's `unusual_activity` tool.
+
+**Privacy.** Notifications go from your server straight to your phone's push service (Apple's for iPhone, Google's for Android Chrome), end-to-end encrypted, so the push service can't read them. They show full detail (merchant, amount, account) on your lock screen; turn off lock-screen previews for Mintage in your phone's settings if you don't want that. No third-party notification service is involved. The installed app caches only its own code, never financial data.
+
 ## Tools
 
 | Tool | What it does |
@@ -118,7 +147,7 @@ So new transactions usually appear within a few hours of posting; balances are a
 
 - **Backups.** Back up the whole `./data` directory and your `TOKEN_ENCRYPTION_KEY`. Without the key, the stored Plaid tokens cannot be decrypted.
 - **Rotating keys.** Rotating `TOKEN_ENCRYPTION_KEY` makes stored tokens unreadable, so every bank must be re-linked (and on the Trial plan that costs Items). Rotating `JWT_SIGNING_KEY` simply signs Claude out; reconnect the connector.
-- **Logs.** The server writes JSON log lines to stdout (`docker compose logs -f mintage`), which Docker discards when the container is recreated on each deploy. Set `LOG_DIR` to also keep them in rotating files that survive redeploys: `mintage.log` plus five older files of 10 MB each, owner-only. The compose example mounts `./logs` for this; create it like `./data` (owned by UID 1000). If the folder isn't writable, Mintage says so on stdout and keeps running. Lines carry event names, record ids and error codes only: never request URLs, Gmail search text, mail content or tokens. Extra fields are dropped unless allowlisted, and HTTP client libraries are held at `WARNING` whatever `LOG_LEVEL` says, because their request lines include full URLs.
+- **Logs.** The server writes JSON log lines to stdout (`docker compose logs -f mintage`), which Docker discards when the container is recreated on each deploy. Set `LOG_DIR` to also keep them in rotating files that survive redeploys: `mintage.log` plus five older files of 10 MB each, owner-only. The compose example mounts `./logs` for this; create it like `./data` (owned by UID 1000). If the folder isn't writable, Mintage says so on stdout and keeps running. Lines carry event names, record ids and error codes only: never request URLs, Gmail search text, mail content or tokens. Extra fields are dropped unless allowlisted, and HTTP client libraries are held at `WARNING` whatever `LOG_LEVEL` says, because their request lines include full URLs; the push libraries are held the same way. Push logs carry the device id, notification type and the push service's answer code only: never the text or the push address.
 - **Sync schedule.** `SYNC_INTERVAL_HOURS` sets the hours between scheduled syncs (default 6, `0` disables the scheduler). Webhooks trigger syncs in between.
 - **Database copies for backups.** Copying a live SQLite file can capture a mismatched set of files, so Mintage writes a consistent copy every day to `data/backups/mintage-YYYY-MM-DD.db` (owner-only, newest `BACKUP_KEEP` kept, default 7) at `BACKUP_TIME_UTC` (default `09:45`; empty disables it). Point your backup tool at the data folder and schedule it after that time. To restore: stop the container, copy the newest file over `data/mintage.db` (delete any `mintage.db-wal`/`-shm` next to it), and start it again. Keep `TOKEN_ENCRYPTION_KEY` with your backups: the bank tokens inside are encrypted with it.
 - **Database.** By default Mintage uses SQLite in `DATA_DIR`. `DATABASE_URL` is optional and Postgres-ready, but the driver is not bundled: install it yourself (for example `pip install "psycopg[binary]"`) and set `DATABASE_URL=postgresql+psycopg://user:password@host:5432/mintage`.

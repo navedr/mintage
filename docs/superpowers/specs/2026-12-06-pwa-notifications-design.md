@@ -259,3 +259,33 @@ Offline; a fake push sender records sends; a fake clock drives the loop.
 Caching financial data on the device; email or SMS delivery; notifications for investments; balance thresholds;
 notification history inside the app; multiple users; offline use beyond opening the
 app.
+
+## Implementation notes (from the plan)
+
+- The Overview's two chart panels load lazily, like the routes, so recharts stays out of the
+  Overview's initial code.
+- Bills and the digest are checked once a day, on the first tick at or after their time, and
+  ignore quiet hours; a run that fails is retried on the next tick the same day. The queue of
+  held alerts is flushed whenever it is not quiet.
+- One connection notification per bank at a time, most specific first (login required,
+  expiring, failing syncs, no success for 48 h). When a bank's login is repaired
+  (LOGIN_REPAIRED), no connection check runs until the repair sync finishes, so there is no
+  false "isn't syncing" alert.
+- In one evaluation, more than 3 alerts -> "N unusual charges" and more than 3 connection
+  problems -> "N connection problems". A quiet-hours flush of more than 3 messages of any types ->
+  one "N notifications while you were away" opening `/admin/dashboard`. At flush, held
+  connection problems that resolved are dropped, as are messages whose type was switched off
+  or whose account or merchant was muted since they were held.
+- A push device lives only as long as the session that subscribed it: logout, Devices -> Sign
+  out, session expiry and an hourly sweep of expired sessions all delete it. A remembered phone
+  keeps notifications for up to 30 days idle / 90 days; a browser-tab subscription ends with
+  that sign-in, and the Notifications page says so.
+- Remembered sessions end 30 days after last use, or 90 days after sign-in at most.
+- The service worker caches only the app's code (hashed assets and the page shell), never
+  financial data.
+- The over-limit notification opens `/admin/transactions?account=<id>&txn=<transaction id>`;
+  the transactions API and page gained a `txn` filter for it.
+- The digest compares the 7 days ending on the digest day with the average of the 12 weeks
+  before.
+- Per-device types are changed with `POST /admin/api/notifications/devices/{id}`.
+- The bundle-size check runs after `vite build` (npm and Docker builds).
