@@ -46,18 +46,27 @@ react-router 7, Tailwind v4, Vitest.
 
 These fill details the spec leaves open. Review them before execution.
 
-1. **`admin_sessions.id` is a nullable integer assigned `max(id)+1` in `SessionStore.create`.**
-   `init_db` can only add nullable, non-key columns, so it can't be an autoincrement key on an
-   existing table. Pre-existing rows keep `id = NULL` and are never remembered, so they never
-   appear in the devices list. `remembered` is nullable too; `NULL` reads as false.
-2. **Push devices outlive session expiry.** Only **Sign out** in Devices (which deletes the
-   session and every push device it subscribed) or **Remove** deletes a device. A browser-tab
-   session that subscribed and then timed out keeps receiving notifications.
+1. **`admin_sessions.id` is a nullable integer from a monotonic counter in `meta`**
+   (key `admin_session_id`), bumped by the first write of the insert's transaction, so ids are
+   never reused and concurrent sign-ins serialize on it. `init_db` can only add nullable,
+   non-key columns, so it can't be an autoincrement key on an existing table. Pre-existing rows
+   keep `id = NULL` and are never remembered, so they never appear in the devices list (they
+   also can't subscribe a push device: "sign in again"). `remembered` is nullable; `NULL` reads
+   as false.
+2. **A push device lives only as long as the session that subscribed it** (owner decision).
+   Ordinary logout (`/admin/api/logout`), Devices → **Sign out**, expiry seen by
+   `SessionStore.lookup`, and an hourly sweep in the clock loop (expired sessions nobody looked
+   up again, plus devices whose session is gone) all delete that session's push devices. A
+   remembered phone keeps notifications until its 30-day idle or 90-day absolute limit; a
+   browser-tab subscription ends with that sign-in, and the page says so to non-remembered
+   sessions.
 3. **The browser remembers "this device" in `localStorage["mintage.pushDeviceId"]`.** The API
    never returns endpoints or keys.
 4. **One thread does all notify work.** `PushService.executor` (`mintage-push`, one worker) runs
-   sends, evaluations and clock ticks, so `notifications_sent` has a single writer. Evaluation
-   requests are coalesced.
+   sends, evaluations and clock ticks. Evaluation requests are coalesced. The one other writer
+   of `notifications_sent` is the subscribe request (the first-device baseline, run in a worker
+   thread via `run_in_threadpool`); every write there is `insert_ignore`, so a race between the
+   two only drops a duplicate.
 5. **Triggers evaluate current state; hooks only request an evaluation.** After every sync,
    webhook status change and Gmail reconnect mark, the `Notifier` recomputes what qualifies.
    Stored `conn:*` keys whose problem is gone are deleted at each evaluation; that is
@@ -65,8 +74,11 @@ These fill details the spec leaves open. Review them before execution.
 6. **One connection problem per bank at a time**, by priority `login_required` →
    `pending_expiration` → `failing` (2 failed syncs in a row) → `stale` (no success for 48 h;
    never-synced Items count from `created_at`). A change to a different problem notifies again.
-7. **The baseline runs inside the transaction that inserts the first device**, so an evaluation
-   on the push thread can never see the device without the baseline.
+7. **The baseline is written in the same transaction that inserts the first device.** With
+   pysqlite the baseline's SELECTs run before SQLite's (deferred) BEGIN, so only the writes are
+   atomic: the baseline keys and the device row commit together, and an evaluation sees both or
+   neither. A charge that appears while the baseline is being computed is simply new, and is
+   notified.
 8. **Bills and the digest ignore quiet hours** (both are scheduled sends). Each is checked once
    per local day, on the first tick at or after its time (remembered in memory; after a restart
    the next tick checks again and the keys stop repeats, so a send missed while down goes out
@@ -82,10 +94,13 @@ These fill details the spec leaves open. Review them before execution.
     back on or unmuting never pushes old items.
 11. **Over-limit is skipped for a transaction that already has an unusual-charge alert** in the
     same evaluation. Both are type `alerts` and count together toward the "more than 3" summary.
-12. **Summaries are per type.** More than 3 new alerts → "N unusual charges"; more than 3
-    connection problems (from an evaluation or a quiet-hours flush) → "N connection problems".
-    The queue is flushed whenever it is not quiet (turning quiet hours off flushes at the next
-    tick).
+12. **Summaries.** In one evaluation: more than 3 new alerts → "N unusual charges" (spec);
+    more than 3 new connection problems → "N connection problems" (plan's extension). A
+    quiet-hours flush of more than 3 messages of any types → one "N notifications while you were
+    away" (body counts per type), opening `/admin/dashboard` and sent to every device that takes
+    any of the held types. Before a flush, held connection problems that have since resolved
+    are dropped. The queue is flushed whenever it is not quiet (turning quiet hours off flushes
+    at the next tick).
 13. **Threshold ranges:** new-merchant and duplicate minimums $0-$10,000 (API values in cents).
 14. **Per-device types:** `POST /admin/api/notifications/devices/{id}` with `{"types": [...]}`.
 15. **Route registration:** `GET /admin/api/notifications` always; every other
@@ -98,8 +113,13 @@ These fill details the spec leaves open. Review them before execution.
     folder is versioned because `/admin/assets/` is cached immutably for a year.
 18. **The worker uses the plain Cache API** (no Workbox runtime). Its cache name is a hash of the
     precache list; no `skipWaiting`, so a new worker takes over on the next launch.
-19. **Overview's two chart panels are lazy too.** Measured split build: React 264 KB + charts
-    455 KB already exceed the 506 KB budget, so recharts must load after Overview's first paint.
+19. **Overview's two chart panels are lazy too, and React gets its own chunk.** React + charts
+    alone exceed the 506 KB budget, so recharts must load after Overview's first paint. Without a
+    separate `react` chunk Rollup pulls React and clsx (shared with recharts) into the charts
+    chunk, which the entry then imports statically (reviewer's build: Overview 922,445 bytes, and
+    the sign-in page loaded charts). With `react|react-dom|scheduler|react-is|use-sync-external-store|clsx`
+    routed to `react` first, the reviewer measured Overview 472,402 bytes, sign-in loading only
+    index + react, charts 449 KB.
 20. **The bundle-size check is a Node script run after `vite build`** (in `npm run build` and the
     Dockerfile), with its logic unit-tested by Vitest. The Dockerfile runs Vitest before the
     build, so a Vitest test can't read the real build.
@@ -115,7 +135,13 @@ These fill details the spec leaves open. Review them before execution.
 25. **`device_name`:** platform (iPhone, iPad, Android, Mac, Windows, Linux, else "Device") ·
     browser (Edge, Firefox, Chrome, Safari, else "Browser"; iPhone/iPad with no browser token,
     as in the installed app, → Safari).
-26. **Over-limit tap target:** `/admin/transactions?account=<plaid account id>&period=month`.
+26. **Over-limit tap target opens that transaction:** `/admin/transactions?account=<plaid account id>&txn=<transaction id>`.
+    No existing filter fits (the page has no exact-day filter, and the merchant filter would put
+    bank text in the URL), so Task 8 adds a minimal `txn` filter to `/admin/api/transactions`
+    and the Transactions page. Plaid transaction ids are opaque, not bank text.
+27. **"Remember this device" is offered only in the installed app, but the server accepts
+    `remember=1` from any context.** Acceptable: it is the owner's own choice on the owner's
+    own device; the standalone check is a UI default, not a security control.
 
 ## File map
 
@@ -498,7 +524,11 @@ git commit -m "feat(push): optional VAPID settings, key generator and notificati
   `device_name(user_agent: str | None) -> str`;
   `SessionStore.create(*, remember: bool = False, device: str | None = None) -> tuple[str, AdminSession]`;
   `SessionStore.remembered_sessions() -> list[dict]` (keys `id`, `name`, `created_at`, `last_used_at`);
-  `SessionStore.destroy_by_id(session_id: int) -> bool` (also deletes `push_devices` with that `session_id`);
+  `SessionStore.destroy_by_id(session_id: int) -> bool`, `SessionStore.destroy(raw)` and the expiry
+  path of `SessionStore.lookup` all also delete `push_devices` with that `session_id`;
+  `SessionStore.sweep_expired() -> int` (deletes expired sessions and push devices whose session
+  is gone; called hourly by Task 9's clock loop); `SESSION_ID_KEY = "admin_session_id"` (the
+  `meta` counter);
   `register_devices_api(mcp, deps) -> None` with `GET /admin/api/devices` →
   `{"devices": [{id, name, created_at, last_used_at, current}]}` and
   `POST /admin/api/devices/{id}/sign-out` → `{"ok": true, "signed_out_current": bool}` (404 `unknown_device`);
@@ -586,6 +616,66 @@ def test_session_ids_stored_hashed(settings, engine, cipher, clock):
     assert store.lookup("nope") is None and store.lookup(None) is None
     _, second = store.create(remember=True, device="Mac · Safari")
     assert second.id == 2 and second.remembered is True
+
+
+def test_session_ids_are_never_reused(settings, engine, cipher, clock):
+    store = SessionStore(engine, clock)
+    store.create()
+    _, top = store.create()
+    assert store.destroy_by_id(top.id) is True  # delete the highest id
+    _, again = store.create()
+    assert again.id == 3
+
+
+PUSH_ROW = {"name": "x", "keys_enc": "k", "types": "[]", "failures": 0,
+            "created_at": "2026-11-29T00:00:00+00:00"}
+
+
+def add_push(engine, session_id, n=1):
+    from mintage.store.schema import push_devices
+    with engine.begin() as c:
+        c.execute(push_devices.insert().values(
+            session_id=session_id, endpoint=f"https://fcm.googleapis.com/fcm/send/{session_id}-{n}",
+            **PUSH_ROW))
+
+
+def push_sessions(engine):
+    from sqlalchemy import select
+
+    from mintage.store.schema import push_devices
+    with engine.connect() as c:
+        return sorted(c.execute(select(push_devices.c.session_id)).scalars(),
+                      key=lambda v: (v is None, v))
+
+
+def test_logout_and_expiry_delete_the_sessions_push_devices(settings, engine, cipher, clock):
+    store = SessionStore(engine, clock)
+    raw_a, a = store.create()
+    raw_b, b = store.create()
+    _, kept = store.create(remember=True, device="iPhone · Safari")
+    for sid in (a.id, b.id, kept.id):
+        add_push(engine, sid)
+    store.destroy(raw_a)  # what /admin/api/logout calls
+    assert push_sessions(engine) == [b.id, kept.id]
+    clock.now += timedelta(minutes=31)  # b is idle-expired; lookup notices and cleans up
+    assert store.lookup(raw_b) is None
+    assert push_sessions(engine) == [kept.id]
+
+
+def test_sweep_removes_expired_sessions_nobody_looked_up(settings, engine, cipher, clock):
+    store = SessionStore(engine, clock)
+    raw_tab, tab = store.create()
+    raw_phone, phone = store.create(remember=True, device="iPhone · Safari")
+    add_push(engine, tab.id)
+    add_push(engine, phone.id)
+    add_push(engine, None)  # orphan: no session at all
+    clock.now += timedelta(hours=9)  # past the tab's 8 h limit, never looked up again
+    assert store.sweep_expired() == 1
+    assert push_sessions(engine) == [phone.id]
+    assert store.lookup(raw_phone) is not None
+    clock.now += timedelta(days=31)  # the phone, unused for 30 days, goes too
+    assert store.sweep_expired() == 1
+    assert push_sessions(engine) == []
 ```
 
 Create `tests/test_devices_api.py`:
@@ -712,10 +802,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import Engine, delete, func, select, update
+from sqlalchemy import Connection, Engine, Integer, String, cast, delete, select, update
 
 from mintage.clock import iso, parse_iso, utcnow
-from mintage.store.schema import admin_sessions, push_devices
+from mintage.store import dialect
+from mintage.store.schema import admin_sessions, meta, push_devices
 
 SESSION_COOKIE = "__Host-mintage_admin"
 LOGIN_COOKIE = "__Host-mintage_login"
@@ -723,6 +814,7 @@ ABSOLUTE_TTL = timedelta(hours=8)
 IDLE_TTL = timedelta(minutes=30)
 REMEMBER_ABSOLUTE_TTL = timedelta(days=90)
 REMEMBER_IDLE_TTL = timedelta(days=30)
+SESSION_ID_KEY = "admin_session_id"  # monotonic counter in `meta`; ids are never reused
 
 # First match wins. Android before Linux (Android user agents also say Linux).
 _PLATFORMS = (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"),
@@ -759,6 +851,31 @@ def _ttls(remembered: bool) -> tuple[timedelta, timedelta]:
             else (IDLE_TTL, ABSOLUTE_TTL))
 
 
+def _expired(row, now: datetime) -> bool:
+    idle, _ = _ttls(bool(row.remembered))
+    return now >= parse_iso(row.expires_at) or now - parse_iso(row.last_seen_at) >= idle
+
+
+def _next_session_id(conn: Connection) -> int:
+    """Bumps the counter with this transaction's first write, so concurrent sign-ins
+    serialize on SQLite's write lock and no id is ever handed out twice."""
+    dialect.insert_ignore(conn, meta, key=["key"], row={"key": SESSION_ID_KEY, "value": "0"})
+    conn.execute(update(meta).where(meta.c.key == SESSION_ID_KEY)
+                 .values(value=cast(cast(meta.c.value, Integer) + 1, String)))
+    return int(conn.execute(select(meta.c.value).where(meta.c.key == SESSION_ID_KEY)).scalar_one())
+
+
+def _delete_sessions(conn: Connection, where) -> int:
+    """Deletes sessions and the push devices they subscribed (a device lives as long as its
+    session)."""
+    ids = [i for i in conn.execute(select(admin_sessions.c.id).where(where)).scalars()
+           if i is not None]
+    gone = conn.execute(delete(admin_sessions).where(where)).rowcount
+    if ids:
+        conn.execute(delete(push_devices).where(push_devices.c.session_id.in_(ids)))
+    return gone
+
+
 class SessionStore:
     def __init__(self, engine: Engine, clock: Callable[[], datetime] = utcnow) -> None:
         self._engine = engine
@@ -770,10 +887,8 @@ class SessionStore:
         now = self._clock()
         _, absolute = _ttls(remember)
         with self._engine.begin() as conn:
-            next_id = conn.execute(
-                select(func.coalesce(func.max(admin_sessions.c.id), 0) + 1)).scalar_one()
-            session = AdminSession(hash_session_id(raw), secrets.token_urlsafe(32), int(next_id),
-                                   remember)
+            session = AdminSession(hash_session_id(raw), secrets.token_urlsafe(32),
+                                   _next_session_id(conn), remember)
             conn.execute(admin_sessions.insert().values(
                 id_hash=session.id_hash, csrf_token=session.csrf_token, created_at=iso(now),
                 last_seen_at=iso(now), expires_at=iso(now + absolute), id=session.id,
@@ -790,14 +905,12 @@ class SessionStore:
                 select(admin_sessions).where(admin_sessions.c.id_hash == id_hash)).first()
             if row is None:
                 return None
-            remembered = bool(row.remembered)
-            idle, _ = _ttls(remembered)
-            if now >= parse_iso(row.expires_at) or now - parse_iso(row.last_seen_at) >= idle:
-                conn.execute(delete(admin_sessions).where(admin_sessions.c.id_hash == id_hash))
+            if _expired(row, now):
+                _delete_sessions(conn, admin_sessions.c.id_hash == id_hash)
                 return None
             conn.execute(update(admin_sessions).where(admin_sessions.c.id_hash == id_hash)
                          .values(last_seen_at=iso(now)))
-            return AdminSession(row.id_hash, row.csrf_token, row.id, remembered)
+            return AdminSession(row.id_hash, row.csrf_token, row.id, bool(row.remembered))
 
     def remembered_sessions(self) -> list[dict]:
         """Live remembered sessions, most recently used first."""
@@ -817,16 +930,26 @@ class SessionStore:
     def destroy_by_id(self, session_id: int) -> bool:
         """Signs a device out: deletes the session and every push device it subscribed."""
         with self._engine.begin() as conn:
-            found = conn.execute(
-                delete(admin_sessions).where(admin_sessions.c.id == session_id)).rowcount > 0
-            conn.execute(delete(push_devices).where(push_devices.c.session_id == session_id))
-        return found
+            return _delete_sessions(conn, admin_sessions.c.id == session_id) > 0
 
     def destroy(self, raw: str | None) -> None:
+        """Logout: the session and its push devices go."""
         if raw:
             with self._engine.begin() as conn:
-                conn.execute(delete(admin_sessions)
-                             .where(admin_sessions.c.id_hash == hash_session_id(raw)))
+                _delete_sessions(conn, admin_sessions.c.id_hash == hash_session_id(raw))
+
+    def sweep_expired(self) -> int:
+        """Deletes sessions that expired without being looked up again, and push devices whose
+        session no longer exists. Returns how many sessions went. Run hourly by the clock loop."""
+        now = self._clock()
+        with self._engine.begin() as conn:
+            rows = conn.execute(select(admin_sessions)).all()
+            stale = [r.id_hash for r in rows if _expired(r, now)]
+            gone = _delete_sessions(conn, admin_sessions.c.id_hash.in_(stale)) if stale else 0
+            live = select(admin_sessions.c.id).where(admin_sessions.c.id.is_not(None))
+            conn.execute(delete(push_devices).where(
+                (push_devices.c.session_id.is_(None)) | push_devices.c.session_id.not_in(live)))
+        return gone
 ```
 
 - [ ] **Step 5: The remember flag through OAuth**
@@ -908,6 +1031,8 @@ right after `register_email_api(mcp, deps)`.
 Run: `.venv/bin/pytest tests/test_admin_auth.py tests/test_devices_api.py tests/test_app.py -q`
 Expected: PASS. Then run the whole suite (`.venv/bin/pytest -q`): other tests that call
 `SessionStore.create()` still pass, because its arguments are keyword-only with defaults.
+`/admin/api/logout` (in `admin/api.py`) already calls `deps.sessions.destroy`, so logout now
+removes that session's push devices with no change there.
 
 - [ ] **Step 8: Write the failing web test**
 
@@ -1246,7 +1371,8 @@ describe("safeTarget", () => {
 
   it.each([
     "https://evil.example/admin/x", "//evil.example/admin/x", "/mcp", "/admin", "javascript:alert(1)",
-    "/admin/../mcp", 42, null, undefined,
+    "/admin/../mcp", "/admin/api/overview", "/admin/login", "/admin/login/github?remember=1",
+    "/admin/callback?code=x", "/admin/google/callback", "/admin/sw.js", 42, null, undefined,
   ])("sends %s to the Overview", (raw) => {
     expect(safeTarget(raw, O)).toBe(`${O}/admin/dashboard`);
   });
@@ -1299,7 +1425,8 @@ export function routeFor(url: URL, origin: string, method: string, mode: string)
 
 const FALLBACK = "/admin/dashboard";
 
-/** Where a notification tap may go: a same-origin /admin/ page, otherwise the Overview. */
+/** Where a notification tap may go: a same-origin /admin/ page (not an API, sign-in or OAuth
+ * path), otherwise the Overview. */
 export function safeTarget(raw: unknown, origin: string): string {
   if (typeof raw !== "string") return origin + FALLBACK;
   let url: URL;
@@ -1308,7 +1435,10 @@ export function safeTarget(raw: unknown, origin: string): string {
   } catch {
     return origin + FALLBACK;
   }
-  if (url.origin !== origin || !url.pathname.startsWith("/admin/")) return origin + FALLBACK;
+  if (url.origin !== origin || !url.pathname.startsWith("/admin/")
+      || NEVER_CACHED.some((re) => re.test(url.pathname))) {
+    return origin + FALLBACK;
+  }
   return url.href;
 }
 
@@ -1419,8 +1549,12 @@ self.addEventListener("notificationclick", (event) => {
     const open = windows.find((w) => new URL(w.url).pathname.startsWith("/admin"));
     if (open) {
       await open.focus();
-      await open.navigate(target).catch(() => undefined);
-      return;
+      try {
+        await open.navigate(target);
+        return;
+      } catch {
+        // navigate() rejects for a window this worker doesn't control: open a new one instead.
+      }
     }
     await self.clients.openWindow(target);
   })());
@@ -1480,6 +1614,13 @@ WebWorker libraries conflict, so the worker has its own config).
 Add `"/admin/manifest.webmanifest": backend,` to `server.proxy`.
 
 - [ ] **Step 9: Register the worker**
+
+`web/tsconfig.app.json`: add `"vite/client"` to `types` so `import.meta.env` type-checks
+(without it `tsc` fails with TS2339 on `import.meta.env.PROD`):
+
+```json
+    "types": ["vite/client", "vitest/globals", "@testing-library/jest-dom"],
+```
 
 Append to `web/src/lib/pwa.ts`:
 
@@ -1684,8 +1825,13 @@ Expected: PASS.
     modulePreload: { polyfill: false }, // keeps the build free of inline scripts (CSP)
     rollupOptions: {
       output: {
-        // Recharts and its dependencies in one chunk that only chart pages and panels load.
         manualChunks(id) {
+          // React and the small packages recharts shares with the app first: otherwise Rollup
+          // pulls them into the charts chunk, and the entry then imports charts statically.
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler|react-is|use-sync-external-store|clsx)[\\/]/.test(id)) {
+            return "react";
+          }
+          // Recharts and its dependencies in one chunk that only chart pages and panels load.
           if (/[\\/]node_modules[\\/](recharts|d3-[^\\/]+|victory-vendor|internmap|decimal\.js-light|es-toolkit|immer|reselect|@reduxjs[\\/]toolkit|react-redux|redux|redux-thunk)[\\/]/.test(id)) {
             return "charts";
           }
@@ -1793,9 +1939,15 @@ chart panel), change that `getBy…` to `await findBy…`; the expected content 
 
 Run: `cd web && npx tsc -b --noEmit && npm run build`
 Expected: the build ends with `Bundle size OK: Overview loads N bytes of JavaScript (budget 506250).`
-and `ls ../src/mintage/web_dist/assets/charts-*.js` lists one file. If the check fails, it
-prints the files Overview loads up front: a `charts-` file there means a static recharts import
-slipped into Overview's path (find it with `grep -rln "recharts" src`).
+(the reviewer measured about 472,400), `ls ../src/mintage/web_dist/assets/charts-*.js` lists one
+file (about 449 KB), and the sign-in page loads only `index-*.js` and `react-*.js`. If the check
+fails, it prints the files Overview loads up front. A `charts-` file there (or on the sign-in
+page) usually means a package shared by recharts and the app landed in the charts chunk, so the
+entry imports that chunk statically: find which with
+`grep -o 'from"./charts-[^"]*"' ../src/mintage/web_dist/assets/index-*.js` and the shared module
+names in the charts chunk, then add that package to the `react` rule (it must come before the
+charts rule). Only if that isn't it, look for a static `recharts` import in Overview's path
+(`grep -rln "recharts" src`).
 
 - [ ] **Step 7: Commit**
 
@@ -2194,7 +2346,8 @@ git commit -m "feat(insights): owner-set alert thresholds shared by Worth a look
   `parse_subscription(body: object) -> Subscription`, `payload(msg: Message) -> bytes`,
   `WebPushSender(private_key: str, subject: str).send(sub, data: bytes, *, ttl: int, urgency: str) -> int`,
   `PushService(engine, cipher, sender, clock=utcnow, executor=None)` with `.executor`,
-  `.submit(fn, *args)`, `.encrypt_keys(sub) -> str`, `.deliver(msg) -> int`,
+  `.submit(fn, *args)`, `.encrypt_keys(sub) -> str`,
+  `.deliver(msg, *, types: frozenset[str] | None = None) -> int`,
   `.deliver_to(device_id, msg) -> int`, `.close() -> None`; constants `TTL_SECONDS`,
   `TIMEOUT_SECONDS`, `MAX_FAILURES`, `URGENCY`, `TEST_MESSAGE`.
 - Produces (tests): `tests/push_fakes.py` with `FakePushSender`, `Clock`, `subscription()`,
@@ -2518,6 +2671,7 @@ def test_allowlisted_push_services(endpoint):
     "https://fcm.googleapis.com:8443/x",
     "https://user:pw@fcm.googleapis.com/x",
     "https://fcm.googleapis.com.evil.example/x",
+    "https://x\\.push.apple.com/abc",
     "https://" + "a" * 3000,
     "", None, 42,
 ])
@@ -2557,9 +2711,13 @@ def test_deliver_sends_the_exact_payload_with_ttl_and_urgency(engine, cipher):
 def test_devices_get_only_their_types(engine, cipher):
     add_device(engine, cipher, endpoint=FCM + "a", types=["bills"])
     add_device(engine, cipher, endpoint=FCM + "b")
+    add_device(engine, cipher, endpoint=FCM + "c", types=["digest"])
     svc, sender = service(engine, cipher)
     svc.deliver(ALERT)
     assert [s["endpoint"] for s in sender.sent] == [FCM + "b"]
+    sender.sent.clear()
+    svc.deliver(ALERT, types=frozenset({"alerts", "bills"}))  # a mixed summary
+    assert [s["endpoint"] for s in sender.sent] == [FCM + "a", FCM + "b"]
 
 
 @pytest.mark.parametrize("status", [404, 410])
@@ -2646,11 +2804,13 @@ def test_web_push_sender_call(monkeypatch):
                        ttl=1, urgency="high") == 0  # the allowlist is checked here too
     assert len(calls) == 1
 
-    def failing(**kwargs):
-        raise requests.ConnectionError("down")
+    for error in (requests.ConnectionError("down"), ValueError("bad key"),
+                  RuntimeError("http_ece")):
+        def failing(error=error, **kwargs):
+            raise error
 
-    monkeypatch.setattr(push, "webpush", failing)
-    assert sender.send(sub, b"{}", ttl=1, urgency="high") == 0
+        monkeypatch.setattr(push, "webpush", failing)
+        assert sender.send(sub, b"{}", ttl=1, urgency="high") == 0
 
 
 def test_push_sessions_never_follow_redirects(monkeypatch):
@@ -2714,6 +2874,7 @@ URGENCY = {"alerts": "high", "connection": "high", "bills": "normal", "digest": 
 OK_STATUSES = frozenset(range(200, 300))  # services answer 201 or 202; any 2xx is a delivery
 GONE_STATUSES = frozenset({404, 410})
 _B64URL = re.compile(r"^[A-Za-z0-9_-]{1,200}={0,2}$")
+_HOSTNAME = re.compile(r"^[a-z0-9.-]+$")
 
 
 class PushError(ValueError):
@@ -2750,6 +2911,8 @@ def endpoint_allowed(endpoint: object) -> bool:
         return False
     host = (parts.hostname or "").lower()
     if parts.scheme != "https" or parts.username or parts.password or port not in (None, 443):
+        return False
+    if not _HOSTNAME.fullmatch(host):  # e.g. "x\\.push.apple.com" would pass the suffix test
         return False
     return host in EXACT_HOSTS or any(host.endswith(suffix) for suffix in HOST_SUFFIXES)
 
@@ -2812,7 +2975,7 @@ class WebPushSender:
                 requests_session=self._session)
         except WebPushException as exc:
             resp = exc.response
-        except (requests.RequestException, ValueError):
+        except Exception:  # noqa: BLE001 - py_vapid/http_ece/requests errors: one device, not the batch
             return 0
         return int(resp.status_code) if resp is not None else 0
 
@@ -2844,12 +3007,15 @@ class PushService:
     def encrypt_keys(self, sub: Subscription) -> str:
         return self._cipher.encrypt(json.dumps({"p256dh": sub.p256dh, "auth": sub.auth}))
 
-    def deliver(self, msg: Message) -> int:
-        """Sends to every active device that takes this type; returns how many accepted it."""
+    def deliver(self, msg: Message, *, types: frozenset[str] | None = None) -> int:
+        """Sends to every active device that takes this type (or, when `types` is given, any of
+        those types: a mixed summary). Returns how many accepted it. One device failing never
+        stops the rest."""
+        wanted = types or frozenset({msg.type})
         with self._engine.connect() as conn:
             devices = notify_repo.active_devices(conn)
         return sum(1 for row in devices
-                   if msg.type in notify_repo.device_types(row)
+                   if wanted & set(notify_repo.device_types(row))
                    and self._send_one(row, msg) in OK_STATUSES)
 
     def deliver_to(self, device_id: int, msg: Message) -> int:
@@ -2939,7 +3105,7 @@ git commit -m "feat(push): allowlisted Web Push sender, device storage and failu
   `create_app(settings, *, gateway=None, github=None, google=None, push_sender=None, push_executor=None, executor=None, clock=utcnow, web_dist=None)`.
   Routes:
   - `GET /admin/api/notifications` → `{"enabled": false}` or
-    `{"enabled": true, "public_key": str, "devices": [{id, name, types, created_at, last_success_at, failures, disabled_reason}]}`;
+    `{"enabled": true, "public_key": str, "this_session_remembered": bool, "devices": [{id, name, types, created_at, last_success_at, failures, disabled_reason}]}`;
   - (push enabled only) `POST /admin/api/notifications/devices` body `{endpoint, keys: {p256dh, auth}, types?}` → 201 `{"id": int}`;
     `POST /admin/api/notifications/devices/{id}` body `{types}` → `{"ok": true}`;
     `DELETE /admin/api/notifications/devices/{id}` → `{"ok": true}`;
@@ -3017,7 +3183,7 @@ def test_subscribe_stores_encrypted_keys_and_lists_no_endpoint(ctx, engine, ciph
     assert row["name"] == "iPhone · Safari" and "p256dh" not in row["keys_enc"]
     assert "p256dh" in cipher.decrypt(row["keys_enc"])
     body = client.get("/admin/api/notifications").json()
-    assert body["enabled"] is True
+    assert body["enabled"] is True and body["this_session_remembered"] is True
     assert body["public_key"] == deps.settings.vapid_public_key
     assert body["devices"] == [{
         "id": device_id, "name": "iPhone · Safari",
@@ -3050,6 +3216,21 @@ def test_subscribe_validates(ctx, body, message):
     client, _, session, _ = ctx
     r = client.post("/admin/api/notifications/devices", json=body, headers=h(session))
     assert r.status_code == 400 and message in r.json()["error"]
+
+
+def test_session_without_an_id_must_sign_in_again(ctx, engine):
+    client, deps, _, _ = ctx
+    from mintage.admin.sessions import AdminSession, hash_session_id
+    from mintage.store.schema import admin_sessions
+    with engine.begin() as c:  # a session row from before the id column existed
+        c.execute(admin_sessions.insert().values(
+            id_hash=hash_session_id("old"), csrf_token="tok", created_at="2026-11-29T12:00:00+00:00",
+            last_seen_at="2026-11-29T12:00:00+00:00", expires_at="2026-11-29T20:00:00+00:00"))
+    client.cookies.set(SESSION_COOKIE, "old")
+    old = AdminSession(hash_session_id("old"), "tok")
+    r = client.post("/admin/api/notifications/devices", json=subscription(), headers=h(old))
+    assert r.status_code == 400 and "Sign in again" in r.json()["error"]
+    assert client.get("/admin/api/notifications").json()["this_session_remembered"] is False
 
 
 def test_writes_need_csrf(ctx):
@@ -3108,7 +3289,8 @@ Expected: FAIL (module missing; `AdminDeps` has no `push`).
 
 ```python
 """Push notification API: status, this owner's devices and test sends. Everything except
-GET /admin/api/notifications is registered only when push is enabled (VAPID_* set)."""
+GET /admin/api/notifications is registered only when push is enabled (VAPID_* set).
+A push device belongs to the session that subscribed it and is deleted with that session."""
 
 from __future__ import annotations
 
@@ -3159,7 +3341,7 @@ def register_notifications_api(mcp: FastMCP, deps: AdminDeps) -> None:
         with deps.engine.connect() as conn:
             devices = [device_json(r) for r in notify_repo.list_devices(conn)]
         return JSONResponse({"enabled": True, "public_key": deps.settings.vapid_public_key,
-                             "devices": devices})
+                             "this_session_remembered": guard.remembered, "devices": devices})
 
     if deps.push is None:
         return
@@ -3173,6 +3355,8 @@ def register_notifications_api(mcp: FastMCP, deps: AdminDeps) -> None:
         guard = api_guard(deps, request, mutate=True)
         if isinstance(guard, JSONResponse):
             return guard
+        if guard.id is None:  # a session from before ids existed: a device must belong to one
+            return json_error(400, "Sign in again to turn on notifications on this device.")
         body = await _json(request)
         try:
             sub = parse_subscription(body)
@@ -3272,7 +3456,8 @@ git commit -m "feat(push): subscribe devices, per-device types and test notifica
 - Modify: `src/mintage/sync.py`, `src/mintage/webhook.py`, `src/mintage/gmail/service.py` (hooks)
 - Modify: `src/mintage/admin/deps.py` (add `notifier: object = None` after `push`), `src/mintage/admin/notifications_api.py` (baseline), `src/mintage/app.py`
 - Modify: `tests/push_fakes.py` (helpers)
-- Test: `tests/test_notify_settings.py`, `tests/test_notify_engine.py` (create); `tests/test_sync.py`, `tests/test_webhook.py`, `tests/test_gmail_service.py`, `tests/test_notifications_api.py` (append)
+- Modify: `src/mintage/store/queries.py`, `src/mintage/admin/insights_api.py`, `web/src/components/TransactionList.tsx`, `web/src/pages/TransactionsPage.tsx` (a `txn` filter, so the over-limit tap opens that transaction)
+- Test: `tests/test_notify_settings.py`, `tests/test_notify_engine.py` (create); `tests/test_sync.py`, `tests/test_webhook.py`, `tests/test_gmail_service.py`, `tests/test_notifications_api.py`, `tests/test_insights_api.py` (append); `web/src/pages/TransactionsPage.test.tsx` (append)
 
 **Interfaces:**
 - Consumes: `rows.alert_list(conn, today, include_dismissed, thresholds)`, `store_settings.load_thresholds`
@@ -3298,6 +3483,9 @@ git commit -m "feat(push): subscribe devices, per-device types and test notifica
   - `notify.engine`: `Notifier(engine, push, clock=utcnow)` with `request_evaluation()`,
     `evaluate()`, `baseline(conn)`; `SUMMARY_OVER = 3`.
   - `repo.last_sync_runs(conn, item_id, limit) -> list[Row]` (newest first).
+  - `TxnFilter.transaction_id: str | None = None`; `GET /admin/api/transactions?…&txn=<id>`
+    (400 for an id that isn't `[A-Za-z0-9_-]{1,128}`); the Transactions page reads `?txn=` and
+    shows a removable "Transaction" chip; web `TxnFilter.txn?: string`.
   - Hooks: `SyncEngine.on_finished: Callable[[], None] | None`;
     `handle_event(..., on_status=None)` and `register_webhook_route(..., on_status=None)`;
     `EmailService(..., on_reconnect=None)`; `AdminDeps.notifier`.
@@ -3729,7 +3917,7 @@ def test_any_charge_over_the_limit(engine, cipher, item, notify):
     payloads = {s["payload"]["tag"]: s["payload"] for s in sender.sent}
     assert payloads["alert:over:flight"] == {
         "title": "Charge over $500: Delta", "body": "$612.40 on Checking ••0001",
-        "url": "/admin/transactions?account=acc-1&period=month", "tag": "alert:over:flight"}
+        "url": "/admin/transactions?account=acc-1&txn=flight", "tag": "alert:over:flight"}
     assert "alert:over:tv" not in payloads  # already notified as an unusual charge
     save_prefs(engine, over_limit_cents=50_000, muted_accounts=frozenset({"acc-1"}))
     add_txns(engine, item, charge("flight2", "Delta", 640.0, date(2026, 11, 29)))
@@ -3910,7 +4098,8 @@ def unusual_charge(item: dict) -> Message:
 
 def over_limit(txn: dict, limit_cents: int) -> Message:
     """A charge over the owner's notification-only limit (a row from rows.txn_rows)."""
-    url = "/admin/transactions?" + urlencode({"account": txn["account_id"], "period": "month"})
+    # Opens that one transaction (the default 3-month period always covers the last 3 days).
+    url = "/admin/transactions?" + urlencode({"account": txn["account_id"], "txn": txn["id"]})
     title = f"Charge over {whole_money(limit_cents)}: {trim(txn['merchant']) or 'a merchant'}"
     body = (f"{money(txn['amount_cents'], txn['currency'])} on "
             f"{account_label(txn['account_name'], txn['account_mask'])}")
@@ -4271,17 +4460,25 @@ def _notify(on_status: Callable[[], None] | None) -> None:
 
 `src/mintage/admin/deps.py`: add `notifier: object = None` after `push: object = None`.
 
-`src/mintage/admin/notifications_api.py`, in `subscribe`, the `with deps.engine.begin()` block
-becomes:
+`src/mintage/admin/notifications_api.py`: add `from starlette.concurrency import run_in_threadpool`.
+In `subscribe`, the `with deps.engine.begin()` block becomes a function run in a worker thread
+(the baseline reads 25 months of transactions; it must not block the event loop):
 
 ```python
-        with deps.engine.begin() as conn:
-            if deps.notifier is not None and notify_repo.count_devices(conn) == 0:
-                deps.notifier.baseline(conn)  # same transaction: nothing old is ever pushed
-            device_id = notify_repo.upsert_device(
-                conn, endpoint=sub.endpoint, keys_enc=deps.push.encrypt_keys(sub),
-                name=device_name(request.headers.get("user-agent")), session_id=guard.id,
-                now=iso(deps.clock()), types=types)
+        name = device_name(request.headers.get("user-agent"))
+
+        def save() -> int:
+            # With pysqlite the baseline's SELECTs run before SQLite's deferred BEGIN; its
+            # writes and the device row commit together, so an evaluation sees both or neither.
+            # Its writes are insert_ignore, so racing the push thread only drops a duplicate.
+            with deps.engine.begin() as conn:
+                if deps.notifier is not None and notify_repo.count_devices(conn) == 0:
+                    deps.notifier.baseline(conn)
+                return notify_repo.upsert_device(
+                    conn, endpoint=sub.endpoint, keys_enc=deps.push.encrypt_keys(sub), name=name,
+                    session_id=guard.id, now=iso(deps.clock()), types=types)
+
+        device_id = await run_in_threadpool(save)
 ```
 
 `src/mintage/app.py`:
@@ -4331,15 +4528,76 @@ def test_first_device_records_a_baseline_instead_of_pushing_old_alerts(ctx, engi
     assert sender.sent == []
 ```
 
-- [ ] **Step 12: Run everything**
+- [ ] **Step 12: A `txn` filter so the over-limit tap opens that transaction**
 
-Run: `.venv/bin/pytest -q && .venv/bin/ruff check src tests`
+No existing filter fits: the page has no exact-day filter, and `merchant=` would put bank text in
+the URL. Add a minimal one.
+
+Append to `tests/test_insights_api.py`:
+
+```python
+def test_transactions_filter_by_id(ctx):
+    client, _ = ctx
+    q = "/admin/api/transactions?start=2026-11-01&end=2026-11-30"
+    body = client.get(q + "&txn=t001").json()
+    assert body["total"] == 1 and [r["id"] for r in body["rows"]] == ["t001"]
+    assert client.get(q + "&txn=nope").json()["total"] == 0
+    bad = client.get(q + "&txn=" + "x" * 200)
+    assert bad.status_code == 400
+```
+
+Append to `web/src/pages/TransactionsPage.test.tsx` (inside `describe("TransactionsPage", ...)`;
+add `waitFor` to the testing-library import if missing):
+
+```tsx
+  it("opens one transaction from a notification link", async () => {
+    const list = vi.spyOn(apiModule.api, "transactions").mockResolvedValue({ total: 0, rows: [] });
+    renderPage("/transactions?account=acc-1&txn=flight");
+    await waitFor(() => expect(list).toHaveBeenCalledWith(expect.objectContaining({ txn: "flight" })));
+    await userEvent.click(await screen.findByRole("button", { name: "Remove transaction filter: One transaction" }));
+    expect(screen.getByTestId("where")).not.toHaveTextContent("txn=");
+  });
+```
+
+(Check the file imports `userEvent`; add `import userEvent from "@testing-library/user-event";` if not.)
+
+Run: `.venv/bin/pytest tests/test_insights_api.py -q && (cd web && npx vitest run src/pages/TransactionsPage.test.tsx)`
+Expected: the new tests FAIL.
+
+Implement:
+- `src/mintage/store/queries.py`: add `transaction_id: str | None = None` as the last field of
+  `TxnFilter`, and in `search_transactions`, after the `category_exact` condition:
+  `if f.transaction_id is not None: conds.append(t.c.plaid_transaction_id == f.transaction_id)`
+  (on two lines).
+- `src/mintage/admin/insights_api.py`: add `TXN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")`
+  next to `CATEGORY_RE`; in the `transactions` route, after the category check:
+
+```python
+        txn = qp.get("txn") or None
+        if txn is not None and not TXN_ID_RE.fullmatch(txn):
+            return json_error(400, "That isn't a transaction id.")
+```
+
+  and pass `transaction_id=txn` to `TxnFilter(...)`.
+- `web/src/components/TransactionList.tsx`: add `txn?: string` to `TxnFilter`; destructure
+  `txn = ""` with the others, add `txn` to the `queryKey` array and to the `api.transactions({...})`
+  call (the API's `query()` drops empty values).
+- `web/src/pages/TransactionsPage.tsx`: `const txn = params.get("txn") ?? "";`, pass `txn` in the
+  `TransactionList` filter, and include it in the chips: change the condition to
+  `(merchant || category || txn)` and add
+  `{txn && <FilterChip kind="Transaction" label="One transaction" onRemove={() => patch({ txn: "" })} />}`.
+
+Run the two test commands again. Expected: PASS.
+
+- [ ] **Step 13: Run everything**
+
+Run: `.venv/bin/pytest -q && .venv/bin/ruff check src tests && (cd web && npx vitest run && npx tsc -b --noEmit)`
 Expected: PASS.
 
-- [ ] **Step 13: Commit**
+- [ ] **Step 14: Commit**
 
 ```bash
-git add src/mintage/notify src/mintage/store/repo.py src/mintage/sync.py src/mintage/webhook.py src/mintage/gmail/service.py src/mintage/admin/deps.py src/mintage/admin/notifications_api.py src/mintage/app.py tests/push_fakes.py tests/test_notify_settings.py tests/test_notify_engine.py tests/test_sync.py tests/test_webhook.py tests/test_gmail_service.py tests/test_notifications_api.py
+git add src/mintage/notify src/mintage/store/repo.py src/mintage/store/queries.py src/mintage/sync.py src/mintage/webhook.py src/mintage/gmail/service.py src/mintage/admin/deps.py src/mintage/admin/notifications_api.py src/mintage/admin/insights_api.py src/mintage/app.py tests/push_fakes.py tests/test_notify_settings.py tests/test_notify_engine.py tests/test_sync.py tests/test_webhook.py tests/test_gmail_service.py tests/test_notifications_api.py tests/test_insights_api.py web/src/components/TransactionList.tsx web/src/pages/TransactionsPage.tsx web/src/pages/TransactionsPage.test.tsx
 git commit -m "feat(push): notify on unusual charges, over-limit charges and connection problems" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
@@ -4350,11 +4608,12 @@ git commit -m "feat(push): notify on unusual charges, over-limit charges and con
 **Files:**
 - Create: `src/mintage/notify/schedule.py`
 - Modify: `src/mintage/notify/content.py` (bill, digest), `src/mintage/notify/triggers.py` (bills, digest), `src/mintage/notify/engine.py` (quiet queue, `tick`, `notify_loop`, baseline with bills)
-- Modify: `src/mintage/app.py` (start the loop in the lifespan)
+- Modify: `src/mintage/app.py` (start the loop in the lifespan; give the notifier the session store)
 - Test: `tests/test_notify_schedule.py` (create)
 
 **Interfaces:**
-- Consumes: everything from Task 8.
+- Consumes: everything from Task 8; `SessionStore.sweep_expired()` (Task 2);
+  `PushService.deliver(msg, *, types=None)` (Task 6).
 - Produces: `schedule.hhmm(text) -> time`, `schedule.is_quiet(s, local: datetime) -> bool`,
   `schedule.quiet_ends_at(s, local: datetime) -> datetime`, `schedule.due(local: datetime, at: str) -> bool`,
   `schedule.week_key(d: date) -> str`; `content.bill(item, days, key) -> Message`,
@@ -4362,8 +4621,10 @@ git commit -m "feat(push): notify on unusual charges, over-limit charges and con
   `content.category_label(code) -> str`; `triggers.recurring_key(merchant, currency) -> str`,
   `triggers.bill_candidates(conn, today, s) -> list[Candidate]`,
   `triggers.digest_candidate(conn, today, thresholds) -> Candidate`;
-  `Notifier.tick()`, `Notifier.submit_tick()`; `engine.notify_loop(notifier, interval=TICK_SECONDS)`,
-  `TICK_SECONDS = 60`, `QUIET_TYPES = ("alerts", "connection")`.
+  `content.away_summary(counts: dict[str, int]) -> Message`;
+  `Notifier(engine, push, clock=utcnow, sessions=None)` (new keyword), `Notifier.tick()`,
+  `Notifier.submit_tick()`; `engine.notify_loop(notifier, interval=TICK_SECONDS)`,
+  `TICK_SECONDS = 60`, `SWEEP_EVERY = timedelta(hours=1)`, `QUIET_TYPES = ("alerts", "connection")`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -4380,7 +4641,7 @@ from mintage.notify import schedule
 from mintage.notify.engine import notify_loop
 from mintage.notify.settings import NotifySettings
 from mintage.notify.triggers import recurring_key
-from mintage.store import notify_repo
+from mintage.store import email_repo, notify_repo, repo
 from tests.factories import seed_item
 from tests.push_fakes import (
     Clock,
@@ -4564,14 +4825,62 @@ def test_a_quiet_flush_of_more_than_three_is_one_summary(engine, cipher, item):
     clock = Clock(at(2026, 11, 29, 23))
     notifier, sender = make_notifier(engine, cipher, clock)
     add_device(engine, cipher)
-    save_prefs(engine, types=frozenset({"alerts"}))
-    add_txns(engine, item, charge("a", "Shop A", 100.0))
-    notifier.evaluate()
-    add_txns(engine, item, *[charge(t, f"Shop {t}", 100.0) for t in "bcde"])
-    notifier.evaluate()
+    save_prefs(engine, types=frozenset({"alerts", "connection"}))
+    add_txns(engine, item, charge("a", "Shop A", 100.0), charge("b", "Shop B", 100.0))
+    with engine.begin() as c:
+        repo.set_item_status(c, item, "login_required", "ITEM_LOGIN_REQUIRED")
+        acct = email_repo.upsert_account(c, address="me@example.com", refresh_token_enc="t",
+                                         now="2026-11-29T01:00:00+00:00")
+        email_repo.set_status(c, acct, "needs_reconnect", "invalid_grant")
+    notifier.evaluate()  # 2 alerts + 2 connection problems, all held
     clock.now = at(2026, 11, 30, 7)
     notifier.tick()
-    assert sender.titles == ["5 unusual charges"]
+    assert [s["payload"] for s in sender.sent] == [{
+        "title": "4 notifications while you were away",
+        "body": "2 unusual charges · 2 connection problems", "url": "/admin/dashboard",
+        "tag": "away-summary"}]
+    assert sender.sent[0]["urgency"] == "high"
+
+
+def test_a_flush_drops_connection_problems_that_resolved(engine, cipher, item):
+    clock = Clock(at(2026, 11, 29, 23))
+    notifier, sender = make_notifier(engine, cipher, clock)
+    add_device(engine, cipher)
+    add_txns(engine, item)
+    with engine.begin() as c:
+        repo.set_item_status(c, item, "login_required", "ITEM_LOGIN_REQUIRED")
+    notifier.evaluate()
+    with engine.begin() as c:  # fixed overnight
+        repo.set_item_status(c, item, "ok", None)
+    clock.now = at(2026, 11, 30, 7)
+    notifier.tick()
+    assert sender.sent == []
+    with engine.connect() as c:
+        assert notify_repo.queued(c) == []
+
+
+def test_clock_sweeps_expired_sessions_and_their_devices_hourly(engine, cipher):
+    from mintage.admin.sessions import SessionStore
+    from mintage.notify.engine import Notifier
+    from mintage.notify.push import PushService
+    from tests.fakes import InlineExecutor
+    from tests.push_fakes import FakePushSender
+
+    clock = Clock(at(2026, 11, 29, 12))
+    sessions = SessionStore(engine, clock)
+    _, tab = sessions.create()
+    _, phone = sessions.create(remember=True, device="iPhone · Safari")
+    add_device(engine, cipher, endpoint="https://fcm.googleapis.com/fcm/send/tab",
+               session_id=tab.id)
+    add_device(engine, cipher, endpoint="https://fcm.googleapis.com/fcm/send/phone",
+               session_id=phone.id)
+    push = PushService(engine, cipher, FakePushSender(), clock, executor=InlineExecutor())
+    notifier = Notifier(engine, push, clock, sessions=sessions)
+    notifier.tick()  # first tick sweeps; nothing expired yet
+    clock.now = at(2026, 11, 29, 20, 30)  # the tab's 8 hours are over
+    notifier.tick()
+    with engine.connect() as c:
+        assert [d["session_id"] for d in notify_repo.list_devices(c)] == [phone.id]
 
 
 def test_turning_quiet_hours_off_flushes_at_the_next_tick(engine, cipher, item):
@@ -4697,6 +5006,20 @@ def bill(item: dict, days: int, key: str) -> Message:
     return Message("bills", f"{trim(item['merchant'])} {when}", body, RECURRING_URL, key)
 
 
+AWAY_LABELS = {"alerts": ("unusual charge", "unusual charges"),
+               "connection": ("connection problem", "connection problems")}
+
+
+def away_summary(counts: dict[str, int]) -> Message:
+    """One message for a quiet-hours flush of more than 3, whatever their types."""
+    total = sum(counts.values())
+    parts = [f"{n} {AWAY_LABELS[t][0] if n == 1 else AWAY_LABELS[t][1]}"
+             for t, n in counts.items() if n and t in AWAY_LABELS]
+    type_ = "alerts" if counts.get("alerts") else "connection"  # both are urgent
+    return Message(type_, f"{total} notifications while you were away", " · ".join(parts),
+                   "/admin/dashboard", "away-summary")
+
+
 def digest(total_cents: int, usual_cents: int, top: dict | None, to_review: int,
            currency: str) -> Message:
     parts = []
@@ -4782,8 +5105,11 @@ QUIET_TYPES = ("alerts", "connection")  # bills and the digest are scheduled, so
 TICK_SECONDS = 60
 ```
 
-- in `__init__`, add `self._bills_day: date | None = None` and `self._digest_day: date | None = None`
-  (in-memory "already ran today"; after a restart the keys stop repeats).
+- `__init__` gains a keyword `sessions=None` (a `SessionStore`, for the hourly sweep) and keeps
+  it as `self._sessions`; also add `self._bills_day: date | None = None`,
+  `self._digest_day: date | None = None` (in-memory "already ran today"; after a restart the keys
+  stop repeats) and `self._swept_at: datetime | None = None`. Add `from datetime import timedelta`
+  to the `datetime` import and the constant `SWEEP_EVERY = timedelta(hours=1)`.
 - `baseline` gains bills; replace its `found = alerts + problems` line with:
 
 ```python
@@ -4821,9 +5147,16 @@ TICK_SECONDS = 60
                       extra={"event": "notify", "error_code": type(exc).__name__})
 
     def tick(self) -> None:
-        """Every minute: flush held messages once quiet hours are over, bills from the bill
-        hour, the digest from its time on its day (each checked once a day)."""
+        """Every minute: hourly, sweep expired sessions (and their push devices); flush held
+        messages once quiet hours are over; bills from the bill hour and the digest from its
+        time on its day (each checked once a day)."""
         now = self._clock()
+        if self._sessions is not None and (self._swept_at is None
+                                           or now - self._swept_at >= SWEEP_EVERY):
+            self._swept_at = now
+            gone = self._sessions.sweep_expired()
+            if gone:
+                log.info("expired sessions swept", extra={"event": "notify", "count": gone})
         with self._engine.connect() as conn:
             if notify_repo.count_devices(conn) == 0:
                 return
@@ -4831,7 +5164,7 @@ TICK_SECONDS = 60
         local = now.astimezone(s.zone())
         today = local.date()
         if not schedule.is_quiet(s, local):
-            self._flush()
+            self._flush(s, now)
         if self._bills_day != today and schedule.due(local, s.bill_time):
             self._bills_day = today
             with self._engine.connect() as conn:
@@ -4845,21 +5178,32 @@ TICK_SECONDS = 60
                                                    store_settings.load_thresholds(conn))
             self._dispatch("digest", [digest], s, now)
 
-    def _flush(self) -> None:
+    def _flush(self, s: NotifySettings, now: datetime) -> None:
+        """Sends what quiet hours held: connection problems that resolved meanwhile are
+        dropped; more than 3 messages in all become one summary."""
         with self._engine.connect() as conn:
             waiting = notify_repo.queued(conn)
-        if not waiting:
-            return
+            if not waiting:
+                return
+            still_broken = {c.key for c in triggers.connection_candidates(conn, now, s.zone())}
         with self._engine.begin() as conn:
             notify_repo.delete_queued(conn, [r["id"] for r in waiting])
-        by_type: dict[str, list[Message]] = {}
+        messages: list[Message] = []
         for r in waiting:
+            if r["type"] == "connection" and r["key"] not in still_broken:
+                continue
             try:
-                by_type.setdefault(r["type"], []).append(Message(**json.loads(r["payload"])))
+                messages.append(Message(**json.loads(r["payload"])))
             except (TypeError, ValueError):
                 continue
-        for type_, messages in by_type.items():
-            self._send(type_, messages)  # more than 3 of a type: one summary
+        if len(messages) > SUMMARY_OVER:
+            counts: dict[str, int] = {}
+            for m in messages:
+                counts[m.type] = counts.get(m.type, 0) + 1
+            self._push.deliver(content.away_summary(counts), types=frozenset(counts))
+            return
+        for msg in messages:
+            self._push.deliver(msg)
 ```
 
 - at module level, after the class:
@@ -4877,8 +5221,10 @@ async def notify_loop(notifier: Notifier, interval: float = TICK_SECONDS) -> Non
 
 - [ ] **Step 6: Start the loop**
 
-`src/mintage/app.py`: import `notify_loop` from `mintage.notify.engine`. In the lifespan, after
-`backup_task` is created:
+`src/mintage/app.py`: import `notify_loop` from `mintage.notify.engine`. Create the session store
+once, before the notifier (`sessions = SessionStore(engine, clock)`), pass it to both
+`Notifier(engine, push, clock, sessions=sessions)` and `AdminDeps(..., sessions=sessions, ...)`.
+In the lifespan, after `backup_task` is created:
 
 ```python
             notify_task = (asyncio.create_task(notify_loop(notifier))
@@ -5034,7 +5380,7 @@ export type PushDevice = {
 
 export type NotificationsStatus =
   | { enabled: false }
-  | { enabled: true; public_key: string; devices: PushDevice[] };
+  | { enabled: true; public_key: string; this_session_remembered: boolean; devices: PushDevice[] };
 
 export type NotifySettings = {
   types: NotifyType[];
@@ -5206,7 +5552,9 @@ const SETTINGS: NotifySettings = {
   timezone: null, over_limit_cents: null, muted_accounts: [], muted_merchants: [],
 };
 const LIMITS = { large_factor: 3, new_merchant_min_cents: 5000, duplicate_min_cents: 1000 };
-const ON: NotificationsStatus = { enabled: true, public_key: "BPUB", devices: [] };
+const ON: NotificationsStatus = {
+  enabled: true, public_key: "BPUB", this_session_remembered: true, devices: [],
+};
 const DAY = "2026-12-06T09:00:00+00:00";
 
 function renderWith(status: NotificationsStatus) {
@@ -5277,6 +5625,28 @@ describe("NotificationsPage", () => {
     await waitFor(() => expect(test).toHaveBeenCalledWith(7));
     expect(screen.getByRole("switch", { name: "This device: Unusual charges" })).toBeChecked();
     expect(screen.getByRole("switch", { name: "This device: Upcoming bills" })).not.toBeChecked();
+  });
+
+  it("keeps the time zone the first enable saved when timing is saved later", async () => {
+    vi.mocked(push.subscribeThisDevice).mockResolvedValue(
+      { endpoint: "https://fcm.googleapis.com/x", keys: { p256dh: "p", auth: "a" } });
+    vi.spyOn(apiModule.api, "addPushDevice").mockResolvedValue({ id: 7 });
+    const save = vi.spyOn(apiModule.api, "saveNotifySettings").mockResolvedValue(SETTINGS);
+    renderWith(ON);
+    const enable = await screen.findByRole("button", { name: "Enable on this device" });
+    vi.mocked(apiModule.api.notifySettings)
+      .mockResolvedValue({ ...SETTINGS, timezone: "America/New_York" }); // what the server has now
+    await userEvent.click(enable);
+    await waitFor(() => expect(screen.getByLabelText("Time zone")).toHaveValue("America/New_York"));
+    fireEvent.change(screen.getByLabelText("Bill reminder time"), { target: { value: "09:30" } });
+    await userEvent.click(screen.getByRole("button", { name: "Save notification settings" }));
+    await waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining(
+      { timezone: "America/New_York", bill_time: "09:30" })));
+  });
+
+  it("warns a browser-tab sign-in that notifications end with it", async () => {
+    renderWith({ ...ON, this_session_remembered: false });
+    expect(await screen.findByText(/Notifications stop when this sign-in ends/)).toBeInTheDocument();
   });
 
   it("saves timing changes", async () => {
@@ -5394,7 +5764,9 @@ function PushSections({ status }: { status: Enabled }) {
   return (
     <>
       <ThisDevice status={status} settings={settings.data} />
-      <TimingForm settings={settings.data} />
+      {/* Remount when the stored settings change (e.g. the first enable saved the time zone),
+          so a later save never writes back a stale draft. */}
+      <TimingForm key={JSON.stringify(settings.data)} settings={settings.data} />
       <Mutes settings={settings.data} />
       <PushDevices devices={status.devices} />
     </>
@@ -5501,6 +5873,12 @@ function ThisDevice({ status, settings }: { status: Enabled; settings: NotifySet
     <section className="mb-10" aria-labelledby="this-device">
       <h2 id="this-device" className={h2}>This device</h2>
       {body}
+      {support === "ok" && !status.this_session_remembered && (
+        <p className="mt-3 max-w-prose text-sm text-muted-ink">
+          Notifications stop when this sign-in ends; install the app and tick Remember this
+          device to keep them.
+        </p>
+      )}
     </section>
   );
 }
@@ -5853,7 +6231,9 @@ Screen**, and open Mintage from the new icon. On Android, open it in Chrome and 
 **Install app** (or Add to Home screen). When you sign in from the installed app, **Remember
 this device** keeps you signed in for 30 days after you last use it (you sign in with GitHub
 again at least every 90 days). Browser tabs keep the usual 30-minute idle / 8-hour limit.
-Settings → Notifications lists remembered devices and signs any of them out.
+Settings → Notifications lists remembered devices and signs any of them out. Notifications
+belong to the sign-in that turned them on: signing out (or the sign-in expiring) stops them, so
+enable them from the installed app with Remember this device ticked.
 
 **Turn on notifications** (optional; off unless all three keys are set):
 
@@ -5869,13 +6249,13 @@ Settings → Notifications lists remembered devices and signs any of them out.
 | Type | Example | When |
 | --- | --- | --- |
 | Unusual charge | "Unusual charge: Best Buy" · "$842.10 on Amex ••1004 · 5.0× your usual there" | As soon as a sync finds it (charges from the last 3 days) |
-| Charge over a limit | "Charge over $500: Delta" · "$612.40 on Visa ••2211" | Same; off unless you set a limit |
+| Charge over a limit | "Charge over $500: Delta" · "$612.40 on Visa ••2211" (opens that transaction) | Same; off unless you set a limit |
 | Connection problem | "Chase needs you to log in again" · "Transactions stopped updating Dec 4" | When a bank or Gmail account needs you; once per problem |
 | Upcoming bill | "Netflix tomorrow" · "Usually $22.99 on Visa ••2211" | At 08:00, same day, 1 or 3 days before (default 1) |
 | Weekly digest | "Your week: $1,240 spent" · "18% under usual · top: Groceries $410 · 2 to review" | Sunday 18:00 |
 
 Alerts and connection problems arriving during quiet hours (default 22:00-07:00) wait until
-they end; more than three at once arrive as one summary. Times follow the time zone saved when
+they end (problems fixed meanwhile are dropped); more than three at once arrive as one summary. Times follow the time zone saved when
 you first enable notifications (changeable in Settings). Each type can be turned off, each
 device can choose its types, and accounts or merchants can be muted (notifications only: they
 still show everywhere in the app). The "what counts as unusual" thresholds are shared with
@@ -5905,8 +6285,16 @@ Append to `docs/superpowers/specs/2026-12-06-pwa-notifications-design.md`:
   ignore quiet hours; the queue of held alerts is flushed whenever it is not quiet.
 - One connection notification per bank at a time, most specific first (login required,
   expiring, failing syncs, no success for 48 h).
-- Summaries are per type: more than 3 alerts → "N unusual charges"; more than 3 connection
-  problems → "N connection problems".
+- In one evaluation, more than 3 alerts → "N unusual charges" and more than 3 connection
+  problems → "N connection problems". A quiet-hours flush of more than 3 messages of any types →
+  one "N notifications while you were away" opening `/admin/dashboard`; held connection problems
+  that resolved before the flush are dropped.
+- A push device lives only as long as the session that subscribed it: logout, Devices → Sign
+  out, session expiry and an hourly sweep of expired sessions all delete it. A remembered phone
+  keeps notifications for up to 30 days idle / 90 days; a browser-tab subscription ends with
+  that sign-in, and the Notifications page says so.
+- The over-limit notification opens `/admin/transactions?account=<id>&txn=<transaction id>`;
+  the transactions API and page gained a `txn` filter for it.
 - The digest compares the 7 days ending on the digest day with the average of the 12 weeks
   before.
 - Per-device types are changed with `POST /admin/api/notifications/devices/{id}`.
@@ -5974,6 +6362,8 @@ git push origin main
 | Remember this device: standalone-only checkbox, through the login cookie, 30 d / 90 d, cookie 90 d | 2 |
 | `admin_sessions.remembered`, `device_name` (from UA), `id` | 2 |
 | Devices list, current marked, Sign out deletes session and push subscription | 2 (API), 10 (UI) |
+| Push device lives with its session: logout, sign-out, expiry, hourly sweep (owner decision) | 2 (store + tests), 7 (session id required), 9 (sweep), 10 (page note) |
+| Session ids monotonic, never reused | 2 |
 | `VAPID_*` all-or-none, `mintage-vapid-keys`, `GET /admin/api/notifications` `{"enabled": false}` | 1, 7 |
 | Enable button, iOS "Add to Home Screen first", subscribe with `userVisibleOnly`, CSRF POST | 10, 7 |
 | Endpoint allowlist, key validation, re-subscribe updates the row | 6, 7 |
@@ -5982,7 +6372,8 @@ git push origin main
 | Payload `{title, body, url, tag}`; 201/202, 404/410, failures → disabled at 5 | 6 |
 | Dedicated single sender thread | 6 (executor), 7 (test send), 8-9 (all notify work) |
 | Logs: event, `push_device_id`, type, outcome only; `push_device_id` in `SAFE_EXTRAS` | 6 |
-| Baseline on first enable; summary over 3 (evaluation and quiet flush) | 8, 9 |
+| Baseline on first enable (off the event loop); summary over 3 in an evaluation; one mixed summary for a flush of more than 3, resolved problems dropped | 8, 9 |
+| Over-limit tap opens that transaction (`txn` filter) | 8 |
 | Triggers after every sync, webhook status change, Gmail `needs_reconnect` | 8 |
 | Unusual charges (last 3 days, not dismissed, not muted), any-charge-over (`alert:over:<id>`) | 8 |
 | Connection problems (login_required, pending_expiration, 2 failed syncs, 48 h, Gmail), cleared on recovery | 8 |
@@ -6000,20 +6391,35 @@ git push origin main
 
 No gaps found.
 
+**Review fixes applied:** a separate `react` chunk (Task 4) and corrected failure hint;
+`vite/client` types (Task 3); monotonic session ids (Task 2); `TimingForm` remounts on new
+settings (Task 10); push devices tied to their session (Tasks 2, 7, 9, 10); `safeTarget` rejects
+never-cached paths and `notificationclick` falls back to `openWindow` (Task 3); hostname
+character check and catch-all in `WebPushSender.send` (Task 6); baseline off the event loop and
+accurate atomicity wording (Decisions 4 and 7, Task 8); whole-flush summary and dropping resolved
+problems (Task 9); over-limit opens the transaction (Task 8).
+
 **Placeholder scan.** No "TBD"/"TODO"/"similar to Task N". Three steps tell the engineer to
 check something in the installed environment and adapt (the `pywebpush.webpush` parameter
 names, the `Uint8Array<ArrayBuffer>` annotation, `getBy` → `findBy` for lazily rendered
 content); each names the exact fallback.
 
 **Type and name consistency** (checked across tasks):
-- `SessionStore.create(*, remember, device)`, `AdminSession.id`, `destroy_by_id`,
-  `remembered_sessions()` keys `id/name/created_at/last_used_at`: Tasks 2, 7.
+- `SessionStore.create(*, remember, device)`, `AdminSession.id/.remembered`, `destroy_by_id`,
+  `destroy`, `sweep_expired()`, `remembered_sessions()` keys `id/name/created_at/last_used_at`:
+  Tasks 2, 7, 9.
 - `notify_repo` signatures (`upsert_device(..., session_id, now, types)`, `record_sent(..., type_, now, delivered)`,
   `record_failure(..., reason, limit)`, `enqueue(..., type_, payload, due_at)`): Tasks 6, 7, 8, 9.
 - `Message(type, title, body, url, tag)` and `Candidate(key, message, muted)`: Tasks 6, 8, 9.
 - `rows.alert_list(conn, today, include_dismissed, thresholds)`: Tasks 5, 8, 9.
-- `PushService(engine, cipher, sender, clock, executor)` with `.submit/.deliver/.deliver_to/.encrypt_keys/.close`: Tasks 6-9.
-- `Notifier.request_evaluation/evaluate/baseline/tick/submit_tick`, `notify_loop`: Tasks 8, 9.
+- `PushService(engine, cipher, sender, clock, executor)` with `.submit`, `.deliver(msg, *, types=None)`,
+  `.deliver_to`, `.encrypt_keys`, `.close`: Tasks 6-9.
+- `Notifier(engine, push, clock, sessions=None)` with `request_evaluation/evaluate/baseline/tick/submit_tick`,
+  `notify_loop`: Tasks 8, 9 (Task 9 adds the `sessions` keyword; the app passes the one `SessionStore`).
+- `GET /admin/api/notifications` gains `this_session_remembered` (Task 7), used by the web type and
+  page (Task 10).
+- `TxnFilter.transaction_id` (Python) and `txn` (query param and web `TxnFilter`): Task 8;
+  `content.over_limit` builds `?account=…&txn=…` in the same task.
 - `NotifySettings` fields and `to_dict` JSON (`quiet_hours: {enabled, start, end}`, lists for
   types and mutes) match the web `NotifySettings` type: Tasks 8, 10.
 - `AdminDeps` field order: `..., google, push, notifier`: Tasks 7, 8.
