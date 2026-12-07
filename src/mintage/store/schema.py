@@ -183,3 +183,34 @@ dismissed_alerts = Table(
     Column("alert_key", String, primary_key=True),     # "<kind>:<transaction id>"
     Column("dismissed_at", String, nullable=False),
 )
+
+push_devices = Table(
+    "push_devices", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("session_id", Integer),  # admin_sessions.id that subscribed it, if any
+    Column("name", String, nullable=False),  # derived from the User-Agent, e.g. "iPhone · Safari"
+    Column("endpoint", Text, nullable=False, unique=True),
+    Column("keys_enc", Text, nullable=False),  # Fernet: JSON {"p256dh": ..., "auth": ...}
+    Column("types", Text, nullable=False),  # JSON list of enabled notification types
+    Column("created_at", String, nullable=False),
+    Column("last_success_at", String),
+    Column("failures", Integer, nullable=False, default=0),
+    Column("disabled_reason", String),  # shown in Settings; NULL = active
+)
+
+notifications_sent = Table(
+    "notifications_sent", metadata,
+    Column("key", String, primary_key=True),  # e.g. "alert:large:<txn id>", "digest:2026-W49"
+    Column("type", String, nullable=False),
+    Column("sent_at", String, nullable=False),
+    Column("delivered", Boolean, nullable=False),  # False: baseline, muted or type turned off
+)
+
+notification_queue = Table(
+    "notification_queue", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("key", String, nullable=False),
+    Column("type", String, nullable=False),
+    Column("payload", Text, nullable=False),  # JSON of the message
+    Column("due_at", String, nullable=False),  # when quiet hours end
+)

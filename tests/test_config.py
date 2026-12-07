@@ -1,6 +1,7 @@
 import pytest
 
 from mintage.config import ConfigError, load_settings
+from mintage.notify.vapid import generate_keys
 
 
 def test_loads_valid_env_with_defaults(env):
@@ -95,3 +96,39 @@ def test_google_settings_enable_email(env):
 def test_google_settings_need_both(env, key):
     with pytest.raises(ConfigError, match="GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET"):
         load_settings({**env, key: "x"})
+
+
+def vapid(env, **override):
+    private, public = generate_keys()
+    return {**env, "VAPID_PUBLIC_KEY": public, "VAPID_PRIVATE_KEY": private,
+            "VAPID_SUBJECT": "mailto:owner@example.com", **override}
+
+
+def test_push_is_optional(env):
+    s = load_settings(env)
+    assert s.push_enabled is False and s.vapid_public_key == ""
+
+
+def test_vapid_settings_enable_push(env):
+    full = vapid(env)
+    s = load_settings(full)
+    assert s.push_enabled is True
+    assert s.vapid_public_key == full["VAPID_PUBLIC_KEY"]
+    assert s.vapid_subject == "mailto:owner@example.com"
+    assert load_settings(vapid(env, VAPID_SUBJECT="https://mintage.example.com")).push_enabled
+
+
+@pytest.mark.parametrize("missing", ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"])
+def test_vapid_settings_need_all_three(env, missing):
+    with pytest.raises(ConfigError, match="VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT"):
+        load_settings(vapid(env, **{missing: ""}))
+
+
+def test_vapid_settings_are_validated(env):
+    _, other_public = generate_keys()
+    with pytest.raises(ConfigError, match="doesn't match"):
+        load_settings(vapid(env, VAPID_PUBLIC_KEY=other_public))
+    with pytest.raises(ConfigError, match="VAPID_PRIVATE_KEY"):
+        load_settings(vapid(env, VAPID_PRIVATE_KEY="not a key!"))
+    with pytest.raises(ConfigError, match="VAPID_SUBJECT"):
+        load_settings(vapid(env, VAPID_SUBJECT="http://insecure.example"))

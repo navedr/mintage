@@ -13,6 +13,8 @@ from cryptography.fernet import Fernet
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
+from mintage.notify.vapid import VapidKeyError, public_from_private
+
 
 class ConfigError(ValueError):
     """Required configuration is missing or invalid."""
@@ -31,6 +33,7 @@ REQUIRED = (
     "TOKEN_ENCRYPTION_KEY",
     "JWT_SIGNING_KEY",
 )
+VAPID_KEYS = ("VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT")
 
 
 @dataclass(frozen=True)
@@ -53,6 +56,13 @@ class Settings:
     backup_keep: int = 7
     google_client_id: str = ""
     google_client_secret: str = ""
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_subject: str = ""
+
+    @property
+    def push_enabled(self) -> bool:
+        return bool(self.vapid_public_key)
 
     @property
     def email_enabled(self) -> bool:
@@ -92,6 +102,18 @@ def _int(env: Mapping[str, str], key: str, default: int, minimum: int) -> int:
     if value < minimum:
         raise ConfigError(f"{key} must be >= {minimum}")
     return value
+
+
+def _validate_vapid(public: str, private: str, subject: str) -> None:
+    try:
+        derived = public_from_private(private)
+    except VapidKeyError:
+        raise ConfigError("VAPID_PRIVATE_KEY is not a base64url P-256 private key") from None
+    if derived != public.rstrip("="):
+        raise ConfigError("VAPID_PUBLIC_KEY doesn't match VAPID_PRIVATE_KEY"
+                          " (generate a pair with mintage-vapid-keys)")
+    if not subject.startswith(("mailto:", "https://")):
+        raise ConfigError("VAPID_SUBJECT must be a mailto: or https:// URL")
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -152,6 +174,14 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     if bool(google_id) != bool(google_secret):
         raise ConfigError("Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither")
 
+    vapid = {k: env.get(k, "").strip() for k in VAPID_KEYS}
+    if any(vapid.values()) and not all(vapid.values()):
+        raise ConfigError(
+            "Set all of VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT, or none")
+    if all(vapid.values()):
+        _validate_vapid(vapid["VAPID_PUBLIC_KEY"], vapid["VAPID_PRIVATE_KEY"],
+                        vapid["VAPID_SUBJECT"])
+
     return Settings(
         base_url=base_url,
         plaid_client_id=env["PLAID_CLIENT_ID"].strip(),
@@ -171,4 +201,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         backup_keep=_int(env, "BACKUP_KEEP", 7, minimum=1),
         google_client_id=google_id,
         google_client_secret=google_secret,
+        vapid_public_key=vapid["VAPID_PUBLIC_KEY"].rstrip("="),
+        vapid_private_key=vapid["VAPID_PRIVATE_KEY"],
+        vapid_subject=vapid["VAPID_SUBJECT"],
     )
