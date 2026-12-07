@@ -19,6 +19,7 @@ dependencies = [
   "pypdf>=7,<8",
   "uvicorn>=0.30",
   "pywebpush>=2.5,<3",
+  "requests>=2.32",  # notify/push.py uses it directly (a no-redirect session)
   "tzdata>=2025.1",
 ]
 
