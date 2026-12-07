@@ -229,28 +229,27 @@ def test_a_flush_drops_connection_problems_that_resolved(engine, cipher, item):
         assert notify_repo.queued(c) == []
 
 
-def test_clock_sweeps_expired_sessions_and_their_devices_hourly(engine, cipher):
+def test_clock_sweeps_expired_sessions_hourly_and_keeps_their_devices(engine, cipher):
     from mintage.admin.sessions import SessionStore
     from mintage.notify.engine import Notifier
     from mintage.notify.push import PushService
+    from mintage.store.schema import admin_sessions
     from tests.fakes import InlineExecutor
     from tests.push_fakes import FakePushSender
 
     clock = Clock(at(2026, 11, 29, 12))
     sessions = SessionStore(engine, clock)
     _, tab = sessions.create()
-    _, phone = sessions.create(remember=True, device="iPhone · Safari")
     add_device(engine, cipher, endpoint="https://fcm.googleapis.com/fcm/send/tab",
                session_id=tab.id)
-    add_device(engine, cipher, endpoint="https://fcm.googleapis.com/fcm/send/phone",
-               session_id=phone.id)
     push = PushService(engine, cipher, FakePushSender(), clock, executor=InlineExecutor())
     notifier = Notifier(engine, push, clock, sessions=sessions)
     notifier.tick()  # first tick sweeps; nothing expired yet
     clock.now = at(2026, 11, 29, 20, 30)  # the tab's 8 hours are over
     notifier.tick()
     with engine.connect() as c:
-        assert [d["session_id"] for d in notify_repo.list_devices(c)] == [phone.id]
+        assert c.execute(admin_sessions.select()).first() is None
+        assert [d["session_id"] for d in notify_repo.list_devices(c)] == [tab.id]
 
 
 def test_turning_quiet_hours_off_flushes_at_the_next_tick(engine, cipher, item):

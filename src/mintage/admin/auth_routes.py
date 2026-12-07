@@ -18,7 +18,6 @@ from mintage.admin.github import GitHubAuthError
 from mintage.admin.sessions import (
     ABSOLUTE_TTL,
     LOGIN_COOKIE,
-    REMEMBER_ABSOLUTE_TTL,
     SESSION_COOKIE,
     device_name,
 )
@@ -42,8 +41,7 @@ def register_auth_routes(mcp: FastMCP, deps: AdminDeps) -> None:
         state = secrets.token_urlsafe(24)
         verifier = secrets.token_urlsafe(48)
         # exp uses real time: PyJWT validates it against the real clock, not deps.clock.
-        remember = request.query_params.get("remember") == "1"
-        cookie = jwt.encode({"state": state, "verifier": verifier, "remember": remember,
+        cookie = jwt.encode({"state": state, "verifier": verifier,
                              "exp": int(time.time() + LOGIN_TTL.total_seconds())},
                             key, algorithm="HS256")
         resp = RedirectResponse(deps.github.authorize_url(
@@ -88,14 +86,10 @@ def register_auth_routes(mcp: FastMCP, deps: AdminDeps) -> None:
         if user_id != deps.settings.allowed_github_user_id:
             return fail(403, "user_not_allowed")
 
-        remember = data.get("remember") is True
-        raw_session, _ = deps.sessions.create(
-            remember=remember, device=device_name(request.headers.get("user-agent")))
-        ttl = REMEMBER_ABSOLUTE_TTL if remember else ABSOLUTE_TTL
+        raw_session, _ = deps.sessions.create(device=device_name(request.headers.get("user-agent")))
         resp = RedirectResponse("/admin", status_code=303)
-        resp.set_cookie(SESSION_COOKIE, raw_session, max_age=int(ttl.total_seconds()),
+        resp.set_cookie(SESSION_COOKIE, raw_session, max_age=int(ABSOLUTE_TTL.total_seconds()),
                         secure=True, httponly=True, samesite="lax", path="/")
         resp.delete_cookie(LOGIN_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
-        log.info("admin login", extra={"event": "admin_login",
-                                       "reason": "remembered" if remember else "browser"})
+        log.info("admin login", extra={"event": "admin_login"})
         return resp

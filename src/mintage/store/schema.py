@@ -119,7 +119,7 @@ admin_sessions = Table(
     Column("expires_at", String, nullable=False),
     # Added later, so nullable (init_db adds them to existing databases):
     Column("id", Integer),  # surrogate id for the devices API; NULL on rows from before
-    Column("remembered", Boolean),  # NULL reads as False
+    Column("remembered", Boolean),  # unused: "Remember this device" is gone; kept for old DBs
     Column("device_name", String),  # e.g. "iPhone · Safari", never the raw User-Agent
 )
 
@@ -191,7 +191,7 @@ dismissed_alerts = Table(
 push_devices = Table(
     "push_devices", metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("session_id", Integer),  # admin_sessions.id that subscribed it, if any
+    Column("session_id", Integer),  # sign-in that turned it on; the device outlives it
     Column("name", String, nullable=False),  # derived from the User-Agent, e.g. "iPhone · Safari"
     Column("endpoint", Text, nullable=False, unique=True),
     Column("keys_enc", Text, nullable=False),  # Fernet: JSON {"p256dh": ..., "auth": ...}

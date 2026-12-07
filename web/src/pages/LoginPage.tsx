@@ -1,8 +1,6 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { isStandalone } from "@/lib/pwa";
 
 /** Where the GitHub sign-in starts (server route; it sets the PKCE/state cookie and redirects). */
 export const GITHUB_START = "/admin/login/github";
@@ -38,28 +36,10 @@ function GitHubMark() {
   );
 }
 
-/** Where the checkbox choice is kept, so the installed app knows it once sign-in is done. */
-export const REMEMBER_KEY = "mintage.remember";
-
-function storeRemember(on: boolean) {
-  try {
-    localStorage.setItem(REMEMBER_KEY, on ? "1" : "0");
-  } catch {
-    // storage unavailable: the app then keeps its default
-  }
-}
-
 export function LoginPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const note = loginNote(params);
-  const [standalone] = useState(isStandalone);
-  const [remember, setRemember] = useState(true);
-  const rememberId = useId();
-  const href = standalone && remember ? `${GITHUB_START}?remember=1` : GITHUB_START;
-
-  // Set at first render and on every change, so the choice is there whichever way sign-in goes.
-  useEffect(() => { if (standalone) storeRemember(remember); }, [standalone, remember]);
 
   // Already signed in (e.g. an old bookmark): go straight to the Overview. Plain fetch, not the
   // api client, whose 401 handling would send us back here.
@@ -89,22 +69,9 @@ export function LoginPage() {
           </p>
         )}
 
-        {standalone && (
-          <div className="mt-7">
-            <div className="flex items-center gap-2.5">
-              <Checkbox id={rememberId} checked={remember}
-                        onCheckedChange={(v) => setRemember(v === true)} />
-              <label htmlFor={rememberId} className="text-[0.95rem]">Remember this device</label>
-            </div>
-            <p className="mt-1.5 pl-7 text-sm text-muted-ink">
-              Stay signed in on this phone for 30 days after you last use Mintage. You&apos;ll
-              sign in with GitHub again at least every 90 days.
-            </p>
-          </div>
-        )}
 
         <Button asChild size="lg" className="mt-8 w-full gap-2.5 text-[0.95rem]">
-          <a href={href}>
+          <a href={GITHUB_START}>
             <GitHubMark />
             Sign in with GitHub
           </a>

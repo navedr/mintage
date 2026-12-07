@@ -85,7 +85,7 @@ Email is off unless you set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 
 ## Phone app and notifications
 
-**Install the app.** On iPhone, open `BASE_URL/admin` in Safari, tap Share → **Add to Home Screen**, and open Mintage from the new icon. On Android, open it in Chrome and choose **Install app** (or Add to Home screen). When you sign in from the installed app, **Remember this device** keeps you signed in for 30 days after you last use it (you sign in with GitHub again at least every 90 days); the app applies this once you're back in it after GitHub. Browser tabs keep the usual 30-minute idle / 8-hour limit. Settings → Notifications lists remembered devices and signs any of them out. Notifications belong to the sign-in that turned them on: signing out (or the sign-in expiring) stops them, so enable them from the installed app with Remember this device ticked.
+**Install the app.** On iPhone, open `BASE_URL/admin` in Safari, tap Share → **Add to Home Screen**, and open Mintage from the new icon. On Android, open it in Chrome and choose **Install app** (or Add to Home screen). The installed app signs in like a browser tab: you sign in with GitHub again after 30 minutes idle and at most every 8 hours. Notifications don't depend on being signed in: once turned on for a device, they keep arriving after you sign out or your sign-in times out. Turn them off under Settings → Notifications (for this device, or remove any device from the list).
 
 **Turn on notifications** (optional; off unless all three keys are set):
 

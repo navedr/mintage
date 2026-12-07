@@ -329,12 +329,12 @@ export type PushDevice = {
   last_success_at: string | null;
   failures: number;
   disabled_reason: string | null;
-  current: boolean; // subscribed by this browser's sign-in
+  current: boolean; // this browser's own push subscription
 };
 
 export type NotificationsStatus =
   | { enabled: false }
-  | { enabled: true; public_key: string; this_session_remembered: boolean; devices: PushDevice[] };
+  | { enabled: true; public_key: string; devices: PushDevice[] };
 
 export type NotifySettings = {
   types: NotifyType[];
@@ -356,15 +356,7 @@ export type AlertThresholds = {
 };
 export type AlertThresholdsPayload = AlertThresholds & { defaults: AlertThresholds };
 
-export type SessionInfo = { csrf: string; remembered: boolean };
-
-export type RememberedDevice = {
-  id: number;
-  name: string;
-  created_at: string;
-  last_used_at: string;
-  current: boolean;
-};
+export type SessionInfo = { csrf: string };
 
 export type PushSubscriptionBody = {
   endpoint: string;

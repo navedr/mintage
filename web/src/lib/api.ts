@@ -1,8 +1,7 @@
 import type {
   AlertThresholds, AlertThresholdsPayload, Alerts, CategoryDetail, Dashboard, EmailAccounts,
   Investments, LinkTokenRequest, Merchant, NetWorth, NetWorthRange, NotificationsStatus,
-  NotifySettings, NotifyType, Overview, PushSubscriptionBody, Recurring, RememberedDevice,
-  SessionInfo, SettingsPayload, SettingsUpdate, Spending, TxnPage,
+  NotifySettings, NotifyType, Overview, PushSubscriptionBody, Recurring, SessionInfo, SettingsPayload, SettingsUpdate, Spending, TxnPage,
 } from "./types";
 
 export class ApiError extends Error {
@@ -99,7 +98,9 @@ export const api = {
   setEmailHidden: (id: number, hidden: boolean) =>
     mutate<{ ok: true }>(`/admin/api/email/${id}/hidden`, "POST", { hidden }),
   removeEmail: (id: number) => mutate<{ ok: true }>(`/admin/api/email/${id}/remove`, "POST"),
-  notifications: () => request<NotificationsStatus>("/admin/api/notifications"),
+  /** `endpoint`: this browser's push subscription, so the server can mark which device is this. */
+  notifications: (endpoint: string | null) => request<NotificationsStatus>(
+    "/admin/api/notifications", endpoint ? { headers: { "X-Push-Endpoint": endpoint } } : {}),
   /** `timezone` (this browser's) becomes the notification zone if none is stored yet. */
   addPushDevice: (sub: PushSubscriptionBody, timezone: string) =>
     mutate<{ id: number }>("/admin/api/notifications/devices", "POST", { ...sub, timezone }),
@@ -115,16 +116,11 @@ export const api = {
   alertThresholds: () => request<AlertThresholdsPayload>("/admin/api/alert-thresholds"),
   saveAlertThresholds: (t: AlertThresholds) =>
     mutate<AlertThresholdsPayload>("/admin/api/alert-thresholds", "PUT", t),
-  devices: () => request<{ devices: RememberedDevice[] }>("/admin/api/devices"),
-  signOutDevice: (id: number) =>
-    mutate<{ ok: true; signed_out_current: boolean }>(`/admin/api/devices/${id}/sign-out`, "POST"),
   session: async () => {
     const info = await request<SessionInfo>("/admin/api/session");
     csrf = info.csrf;
     return info;
   },
-  /** The installed app upgrades its own session to a remembered one after sign-in. */
-  rememberSession: () => mutate<{ remembered: true }>("/admin/api/session/remember", "POST"),
   logout: () => mutate<{ ok: true }>("/admin/api/logout", "POST"),
 };
 
@@ -143,7 +139,6 @@ export const ERROR_TEXT: Record<string, string> = {
   unknown_email_account: "That Gmail account is no longer connected. Reload the page to see the current list.",
   too_many_pending: "Too many Gmail sign-ins were started. Wait ten minutes and try again.",
   unknown_push_device: "That device no longer gets notifications. Reload the page to see the current list.",
-  unknown_device: "That device is already signed out. Reload the page to see the current list.",
   missing_public_token: "Plaid didn't return a bank connection. Try linking the bank again.",
 };
 

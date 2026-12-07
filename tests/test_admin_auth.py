@@ -126,8 +126,8 @@ IPHONE_APP = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKi
               " (KHTML, like Gecko) Mobile/15E148")
 
 
-def login_remembered(client, remember="1"):
-    r = client.get(f"/admin/login/github?remember={remember}", follow_redirects=False)
+def login_from_app(client, query=""):
+    r = client.get(f"/admin/login/github{query}", follow_redirects=False)
     state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
     return client.get("/admin/callback", params={"code": "abc", "state": state},
                       headers={"user-agent": IPHONE_APP}, follow_redirects=False)
@@ -137,33 +137,31 @@ def session_cookie(r):
     return next(h for h in r.headers.get_list("set-cookie") if h.startswith(SESSION_COOKIE))
 
 
-def test_remember_round_trips_through_oauth(settings, engine, cipher, clock):
-    client, deps = build(settings, engine, cipher, clock, FakeGitHub())
-    r = login_remembered(client)
-    cookie = session_cookie(r)
-    assert "Max-Age=7776000" in cookie  # 90 days
-    assert "HttpOnly" in cookie and "Secure" in cookie and "samesite=lax" in cookie.lower()
-    assert [d["name"] for d in deps.sessions.remembered_sessions()] == ["iPhone · Safari"]
-
-
-def test_plain_login_is_not_remembered(settings, engine, cipher, clock):
-    client, deps = build(settings, engine, cipher, clock, FakeGitHub())
-    assert "Max-Age=28800" in session_cookie(login(client))  # 8 hours
-    assert "Max-Age=28800" in session_cookie(login_remembered(client, remember="yes"))
-    assert deps.sessions.remembered_sessions() == []
-
-
-def test_remembered_session_lifetimes(settings, engine, cipher, clock):
+def test_installed_app_gets_the_same_short_session(settings, engine, cipher, clock):
+    """No "Remember this device": the old ?remember=1 is ignored, and the app times out too."""
     client, _ = build(settings, engine, cipher, clock, FakeGitHub())
-    login_remembered(client)
-    for _ in range(3):  # used every 29 days: still in at day 87
-        clock.now += timedelta(days=29)
-        assert client.get("/admin").text == "in"
-    clock.now += timedelta(days=4)  # day 91: past the 90-day limit although used 4 days ago
+    cookie = session_cookie(login_from_app(client, "?remember=1"))
+    assert "Max-Age=28800" in cookie  # 8 hours
+    assert "HttpOnly" in cookie and "Secure" in cookie and "samesite=lax" in cookie.lower()
+    clock.now += timedelta(minutes=31)
     assert client.get("/admin").text == "out"
-    login_remembered(client)
-    clock.now += timedelta(days=30)  # 30 days unused
-    assert client.get("/admin").text == "out"
+
+
+def test_sessions_from_the_remember_era_end_like_any_other(settings, engine, cipher, clock):
+    """A session stored as remembered, with a 90-day expires_at, still ends 8 h after sign-in."""
+    from sqlalchemy import update
+
+    from mintage.store.schema import admin_sessions
+    store = SessionStore(engine, clock)
+    raw, _ = store.create()
+    with engine.begin() as c:
+        c.execute(update(admin_sessions).values(
+            remembered=True, expires_at=(clock.now + timedelta(days=90)).isoformat()))
+    for _ in range(16):  # used every 29 minutes, so never idle
+        clock.now += timedelta(minutes=29)
+        assert store.lookup(raw) is not None
+    clock.now += timedelta(minutes=29)  # 8 h 13 min after sign-in
+    assert store.lookup(raw) is None
 
 
 @pytest.mark.parametrize("ua,name", [
@@ -189,18 +187,18 @@ def test_session_ids_stored_hashed(settings, engine, cipher, clock):
     store = SessionStore(engine, clock)
     raw, session = store.create()
     assert session.id_hash != raw and len(session.id_hash) == 64
-    assert session.id == 1 and session.remembered is False
+    assert session.id == 1
     assert store.lookup(raw) == session
     assert store.lookup("nope") is None and store.lookup(None) is None
-    _, second = store.create(remember=True, device="Mac · Safari")
-    assert second.id == 2 and second.remembered is True
+    _, second = store.create(device="Mac · Safari")
+    assert second.id == 2
 
 
 def test_session_ids_are_never_reused(settings, engine, cipher, clock):
     store = SessionStore(engine, clock)
     store.create()
-    _, top = store.create()
-    assert store.destroy_by_id(top.id) is True  # delete the highest id
+    raw_top, top = store.create()
+    store.destroy(raw_top)  # delete the highest id
     _, again = store.create()
     assert again.id == 3
 
@@ -226,31 +224,29 @@ def push_sessions(engine):
                       key=lambda v: (v is None, v))
 
 
-def test_logout_and_expiry_delete_the_sessions_push_devices(settings, engine, cipher, clock):
+def test_push_devices_outlive_logout_and_expiry(settings, engine, cipher, clock):
+    """Notifications keep coming after signing out or timing out; only Settings turns them off."""
     store = SessionStore(engine, clock)
     raw_a, a = store.create()
     raw_b, b = store.create()
-    _, kept = store.create(remember=True, device="iPhone · Safari")
-    for sid in (a.id, b.id, kept.id):
+    for sid in (a.id, b.id):
         add_push(engine, sid)
+    add_push(engine, None)
     store.destroy(raw_a)  # what /admin/api/logout calls
-    assert push_sessions(engine) == [b.id, kept.id]
-    clock.now += timedelta(minutes=31)  # b is idle-expired; lookup notices and cleans up
+    clock.now += timedelta(minutes=31)  # b is idle-expired; lookup notices and deletes it
     assert store.lookup(raw_b) is None
-    assert push_sessions(engine) == [kept.id]
+    clock.now += timedelta(hours=9)
+    assert store.sweep_expired() == 0
+    assert push_sessions(engine) == [a.id, b.id, None]
 
 
 def test_sweep_removes_expired_sessions_nobody_looked_up(settings, engine, cipher, clock):
     store = SessionStore(engine, clock)
-    raw_tab, tab = store.create()
-    raw_phone, phone = store.create(remember=True, device="iPhone · Safari")
+    _, tab = store.create()
+    clock.now += timedelta(hours=8, minutes=30)  # past the tab's 8 h limit, never looked up again
+    raw_fresh, _ = store.create()
     add_push(engine, tab.id)
-    add_push(engine, phone.id)
-    add_push(engine, None)  # orphan: no session at all
-    clock.now += timedelta(hours=9)  # past the tab's 8 h limit, never looked up again
+    clock.now += timedelta(minutes=1)
     assert store.sweep_expired() == 1
-    assert push_sessions(engine) == [phone.id]
-    assert store.lookup(raw_phone) is not None
-    clock.now += timedelta(days=31)  # the phone, unused for 30 days, goes too
-    assert store.sweep_expired() == 1
-    assert push_sessions(engine) == []
+    assert store.lookup(raw_fresh) is not None
+    assert push_sessions(engine) == [tab.id]

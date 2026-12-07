@@ -1,5 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, Suspense, useEffect, useId, useState } from "react";
+import { type ReactNode, Suspense, useId, useState } from "react";
 import {
   Bell, ChartArea, Landmark, ListChecks, LogOut, Mail, Menu, PieChart, Receipt, Repeat, SlidersHorizontal,
   TrendingUp, Wallet, X,
@@ -10,7 +9,6 @@ import { ReloadBoundary } from "@/components/ReloadBoundary";
 import { useHashScroll } from "@/hooks/useHashScroll";
 import { ThemeSwitch } from "@/components/ThemeSwitch";
 import { api } from "@/lib/api";
-import { isStandalone } from "@/lib/pwa";
 import { cn } from "@/lib/utils";
 
 export const MAIN_LINKS = [
@@ -137,30 +135,9 @@ function PhoneBar() {
   );
 }
 
-/** The remember flag does not survive iOS's GitHub round trip, so the installed app upgrades its
- * own session once it is signed in, unless the owner unticked Remember this device. */
-function upgradeToRemembered(onUpgraded: () => void) {
-  try {
-    if (!isStandalone() || localStorage.getItem("mintage.remember") === "0") return;
-  } catch {
-    return;
-  }
-  api.session()
-    .then((s) => (s.remembered ? undefined : api.rememberSession().then(onUpgraded)))
-    .catch(() => undefined);
-}
-
 export function Layout() {
   const { pathname } = useLocation();
   useHashScroll();
-  const qc = useQueryClient();
-  useEffect(() => {
-    // The Notifications page says a push lives only as long as the sign-in: refresh what it shows.
-    upgradeToRemembered(() => {
-      void qc.invalidateQueries({ queryKey: ["notifications"] });
-      void qc.invalidateQueries({ queryKey: ["devices"] });
-    });
-  }, [qc]);
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[15rem_1fr]">
       <PhoneBar />

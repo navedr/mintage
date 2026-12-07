@@ -42,6 +42,17 @@ export async function subscribeThisDevice(publicKey: string): Promise<PushSubscr
   return { endpoint: json.endpoint ?? "", keys: { p256dh: json.keys?.p256dh ?? "", auth: json.keys?.auth ?? "" } };
 }
 
+/** This browser's push subscription endpoint, or null when it has none (or can't have one). */
+export async function currentEndpoint(): Promise<string | null> {
+  if (!("serviceWorker" in navigator)) return null;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration("/admin/");
+    return (await reg?.pushManager?.getSubscription())?.endpoint ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function unsubscribeThisDevice(): Promise<void> {
   const reg = await navigator.serviceWorker.getRegistration("/admin/");
   const sub = await reg?.pushManager.getSubscription();

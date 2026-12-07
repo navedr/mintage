@@ -12,9 +12,9 @@ vi.mock("@/lib/push", () => ({
   pushSupport: vi.fn(),
   subscribeThisDevice: vi.fn(),
   unsubscribeThisDevice: vi.fn(),
+  currentEndpoint: vi.fn(),
   PushPermissionError: class extends Error {},
 }));
-vi.mock("@/lib/navigate", () => ({ goTo: vi.fn() }));
 
 const SETTINGS: NotifySettings = {
   types: ["alerts", "connection", "bills", "digest"], bill_lead_days: 1, bill_time: "08:00",
@@ -23,7 +23,7 @@ const SETTINGS: NotifySettings = {
 };
 const LIMITS = { large_factor: 3, new_merchant_min_cents: 5000, duplicate_min_cents: 1000 };
 const ON: NotificationsStatus = {
-  enabled: true, public_key: "BPUB", this_session_remembered: true, devices: [],
+  enabled: true, public_key: "BPUB", devices: [],
 };
 const DAY = "2026-12-06T09:00:00+00:00";
 
@@ -31,10 +31,6 @@ function renderWith(status: NotificationsStatus, settings: NotifySettings = SETT
   vi.spyOn(apiModule.api, "notifications").mockResolvedValue(status);
   vi.spyOn(apiModule.api, "notifySettings").mockResolvedValue(settings);
   vi.spyOn(apiModule.api, "alertThresholds").mockResolvedValue({ ...LIMITS, defaults: LIMITS });
-  vi.spyOn(apiModule.api, "devices").mockResolvedValue({ devices: [
-    { id: 1, name: "iPhone · Safari", created_at: DAY, last_used_at: DAY, current: true },
-    { id: 2, name: "Mac · Safari", created_at: DAY, last_used_at: DAY, current: false },
-  ] });
   vi.spyOn(apiModule.api, "overview").mockResolvedValue({ accounts: [
     { id: "acc-1", institution: "Chase", name: "Checking", mask: "0001", type: "depository",
       subtype: "checking", hidden: false },
@@ -51,15 +47,15 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(push.pushSupport).mockReturnValue("ok");
   vi.mocked(push.unsubscribeThisDevice).mockResolvedValue(undefined);
+  vi.mocked(push.currentEndpoint).mockResolvedValue(null);
 });
 afterEach(() => vi.restoreAllMocks());
 
 describe("NotificationsPage", () => {
-  it("explains how to turn push on, and still shows thresholds and devices", async () => {
+  it("explains how to turn push on, and still shows thresholds", async () => {
     renderWith({ enabled: false });
     expect(await screen.findByText(/VAPID_PUBLIC_KEY/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Enable on this device" })).toBeNull();
-    expect(await screen.findByText("Mac · Safari")).toBeInTheDocument();
     expect(await screen.findByLabelText(/Large charge/)).toHaveValue(3);
   });
 
@@ -125,9 +121,17 @@ describe("NotificationsPage", () => {
       { timezone: "America/New_York", bill_time: "09:30" })));
   });
 
-  it("warns a browser-tab sign-in that notifications end with it", async () => {
-    renderWith({ ...ON, this_session_remembered: false });
-    expect(await screen.findByText(/Notifications stop when this sign-in ends/)).toBeInTheDocument();
+  it("asks the server about this browser's own push subscription", async () => {
+    vi.mocked(push.currentEndpoint).mockResolvedValue("https://web.push.apple.com/abc");
+    renderWith(ON);
+    await waitFor(() => expect(apiModule.api.notifications)
+      .toHaveBeenCalledWith("https://web.push.apple.com/abc"));
+  });
+
+  it("says notifications outlive signing out", async () => {
+    renderWith(ON);
+    expect(await screen.findByText(/keep coming after you sign out/)).toBeInTheDocument();
+    expect(screen.queryByText(/Remember/)).toBeNull();
   });
 
   it("saves timing changes", async () => {
@@ -160,12 +164,4 @@ describe("NotificationsPage", () => {
       expect.objectContaining({ muted_accounts: ["acc-1"] })));
   });
 
-  it("signs another device out after confirming", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    const signOut = vi.spyOn(apiModule.api, "signOutDevice")
-      .mockResolvedValue({ ok: true, signed_out_current: false });
-    renderWith(ON);
-    await userEvent.click(await screen.findByRole("button", { name: "Sign out Mac · Safari" }));
-    await waitFor(() => expect(signOut).toHaveBeenCalledWith(2));
-  });
 });

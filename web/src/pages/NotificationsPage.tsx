@@ -9,9 +9,8 @@ import { Switch } from "@/components/ui/switch";
 import { useOverview } from "@/hooks/useAdmin";
 import { api, errorText } from "@/lib/api";
 import { shortDate } from "@/lib/format";
-import { goTo } from "@/lib/navigate";
 import {
-  PushPermissionError, pushSupport, subscribeThisDevice, unsubscribeThisDevice,
+  currentEndpoint, PushPermissionError, pushSupport, subscribeThisDevice, unsubscribeThisDevice,
 } from "@/lib/push";
 import type {
   AlertThresholds, AlertThresholdsPayload, NotificationsStatus, NotifySettings, NotifyType,
@@ -20,7 +19,6 @@ import type {
 
 const KEYS = {
   status: ["notifications"], settings: ["notify-settings"], thresholds: ["alert-thresholds"],
-  devices: ["devices"],
 };
 const TYPES: { key: NotifyType; label: string }[] = [
   { key: "alerts", label: "Unusual charges" },
@@ -42,17 +40,20 @@ const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 type Enabled = Extract<NotificationsStatus, { enabled: true }>;
 
 export function NotificationsPage() {
-  const status = useQuery({ queryKey: KEYS.status, queryFn: api.notifications });
+  const status = useQuery({
+    queryKey: KEYS.status,
+    queryFn: async () => api.notifications(await currentEndpoint()),
+  });
   if (!status.data) return <LoadState error={status.error} what="notification settings" />;
   return (
     <div>
       <PageHeader title="Notifications">
         Alerts from Mintage on your phone. They show full detail (merchant, amount, account)
-        on the lock screen.
+        on the lock screen, and keep coming after you sign out or your sign-in times out: turn
+        them off here.
       </PageHeader>
       {status.data.enabled ? <PushSections status={status.data} /> : <PushOff />}
       <ThresholdsSection />
-      <DevicesSection />
     </div>
   );
 }
@@ -106,7 +107,7 @@ function TypeSwitches({ value, onChange, disabled, prefix = "" }: {
 function ThisDevice({ status }: { status: Enabled }) {
   const qc = useQueryClient();
   const support = pushSupport();
-  // The server marks the device this browser's sign-in subscribed.
+  // The server marks the device whose push subscription is this browser's.
   const mine: PushDevice | undefined = status.devices.find((d) => d.current);
   const refresh = () => qc.invalidateQueries({ queryKey: KEYS.status });
 
@@ -182,12 +183,6 @@ function ThisDevice({ status }: { status: Enabled }) {
     <section className="mb-10" aria-labelledby="this-device">
       <h2 id="this-device" className={h2}>This device</h2>
       {body}
-      {support === "ok" && !status.this_session_remembered && (
-        <p className="mt-3 max-w-prose text-sm text-muted-ink">
-          Notifications stop when this sign-in ends; install the app and tick Remember this
-          device to keep them.
-        </p>
-      )}
     </section>
   );
 }
@@ -417,49 +412,3 @@ function ThresholdsForm({ initial }: { initial: AlertThresholdsPayload }) {
   );
 }
 
-function DevicesSection() {
-  const qc = useQueryClient();
-  const q = useQuery({ queryKey: KEYS.devices, queryFn: api.devices });
-  const signOut = useMutation({
-    mutationFn: (id: number) => api.signOutDevice(id),
-    onSuccess: (r) => {
-      if (r.signed_out_current) {
-        goTo("/admin/login?signed_out=1");
-        return;
-      }
-      toast.success("Signed out.");
-      void qc.invalidateQueries({ queryKey: KEYS.devices });
-      void qc.invalidateQueries({ queryKey: KEYS.status });
-    },
-    onError,
-  });
-  if (!q.data) return <LoadState error={q.error} what="your devices" />;
-  return (
-    <section aria-labelledby="devices">
-      <h2 id="devices" className={h2}>Remembered devices</h2>
-      <p className="mb-3 text-sm text-muted-ink">
-        Devices that stay signed in: 30 days after last use, and at most 90 days.
-      </p>
-      {q.data.devices.length === 0 ? (
-        <p className="text-muted-ink">
-          None yet. Tick &ldquo;Remember this device&rdquo; when you sign in from the installed app.
-        </p>
-      ) : (
-        <ul className="divide-y border-y">
-          {q.data.devices.map((d) => (
-            <li key={d.id} className="flex flex-wrap items-center justify-between gap-4 py-3">
-              <div>
-                <div className="font-medium">{d.name}{d.current && <span className="ml-2 text-sm text-muted-ink">This device</span>}</div>
-                <div className="text-sm text-muted-ink">Signed in {day(d.created_at)} · last used {day(d.last_used_at)}</div>
-              </div>
-              <Button variant="ghost" size="sm" aria-label={`Sign out ${d.name}`} disabled={signOut.isPending}
-                      onClick={() => {
-                        if (window.confirm(`Sign out ${d.name}? It also stops notifications to it.`)) signOut.mutate(d.id);
-                      }}>Sign out</Button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}

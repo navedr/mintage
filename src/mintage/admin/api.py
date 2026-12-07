@@ -10,7 +10,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from mintage.admin.deps import AdminDeps, api_guard, json_error
-from mintage.admin.sessions import REMEMBER_ABSOLUTE_TTL, SESSION_COOKIE
+from mintage.admin.sessions import SESSION_COOKIE
 from mintage.clock import iso
 from mintage.plaid_gateway import PlaidError
 from mintage.store import queries, repo
@@ -39,25 +39,8 @@ def register_admin_api(mcp: FastMCP, deps: AdminDeps) -> None:
         guard = api_guard(deps, request, mutate=False)
         if isinstance(guard, JSONResponse):
             return guard
-        return JSONResponse({"csrf": guard.csrf_token, "remembered": guard.remembered})
+        return JSONResponse({"csrf": guard.csrf_token})
 
-    @mcp.custom_route("/admin/api/session/remember", methods=["POST"])
-    async def remember_session(request: Request):
-        """The installed app upgrades its own session after sign-in (the remember flag does not
-        survive iOS's in-app GitHub browser)."""
-        guard = api_guard(deps, request, mutate=True)
-        if isinstance(guard, JSONResponse):
-            return guard
-        raw = request.cookies.get(SESSION_COOKIE)
-        outcome = deps.sessions.remember(raw)
-        if not outcome:
-            return json_error(401, "session_expired")
-        resp = JSONResponse({"remembered": True})
-        resp.set_cookie(SESSION_COOKIE, raw, max_age=int(REMEMBER_ABSOLUTE_TTL.total_seconds()),
-                        secure=True, httponly=True, samesite="lax", path="/")
-        if outcome == "upgraded":
-            log.info("admin login", extra={"event": "admin_login", "reason": "remembered_upgrade"})
-        return resp
 
     @mcp.custom_route("/admin/api/overview", methods=["GET"])
     async def overview(request: Request):

@@ -35,7 +35,7 @@ def build(settings, engine, cipher, *, enabled=True):
     mcp = FastMCP("t")
     register_notifications_api(mcp, deps)
     client = TestClient(mcp.http_app(path="/mcp"), base_url="https://testserver")
-    raw, session = deps.sessions.create(remember=True, device="iPhone · Safari")
+    raw, session = deps.sessions.create(device="iPhone · Safari")
     client.cookies.set(SESSION_COOKIE, raw)
     return client, deps, session, sender
 
@@ -67,8 +67,8 @@ def test_subscribe_stores_encrypted_keys_and_lists_no_endpoint(ctx, engine, ciph
     assert row["id"] == device_id and row["session_id"] == session.id
     assert row["name"] == "iPhone · Safari" and "p256dh" not in row["keys_enc"]
     assert "p256dh" in cipher.decrypt(row["keys_enc"])
-    body = client.get("/admin/api/notifications").json()
-    assert body["enabled"] is True and body["this_session_remembered"] is True
+    body = client.get("/admin/api/notifications", headers={"x-push-endpoint": FCM}).json()
+    assert body["enabled"] is True and "this_session_remembered" not in body
     assert body["public_key"] == deps.settings.vapid_public_key
     assert body["devices"] == [{
         "id": device_id, "name": "iPhone · Safari",
@@ -78,24 +78,26 @@ def test_subscribe_stores_encrypted_keys_and_lists_no_endpoint(ctx, engine, ciph
     assert FCM not in client.get("/admin/api/notifications").text
 
 
-def test_only_the_asking_sessions_device_is_current(ctx):
+def test_current_is_the_device_whose_endpoint_the_browser_sends(ctx):
+    """Matched by push endpoint, so the phone is still "this device" after it signs in again."""
     client, deps, session_a, _ = ctx
     a = client.post("/admin/api/notifications/devices", json=subscription(),
                     headers=h(session_a)).json()["id"]
-    raw_a = client.cookies.get(SESSION_COOKIE)
-    raw_b, session_b = deps.sessions.create(remember=True, device="Mac · Safari")
-    client.cookies.set(SESSION_COOKIE, raw_b)
-    b = client.post("/admin/api/notifications/devices",
-                    json=subscription("https://fcm.googleapis.com/fcm/send/device-2"),
-                    headers=h(session_b)).json()["id"]
+    other = "https://fcm.googleapis.com/fcm/send/device-2"
+    b = client.post("/admin/api/notifications/devices", json=subscription(other),
+                    headers=h(session_a)).json()["id"]
 
-    def current() -> dict:
-        return {d["id"]: d["current"]
-                for d in client.get("/admin/api/notifications").json()["devices"]}
+    def current(endpoint=None) -> dict:
+        headers = {"x-push-endpoint": endpoint} if endpoint is not None else {}
+        return {d["id"]: d["current"] for d in
+                client.get("/admin/api/notifications", headers=headers).json()["devices"]}
 
-    assert current() == {a: False, b: True}
-    client.cookies.set(SESSION_COOKIE, raw_a)
-    assert current() == {a: True, b: False}
+    assert current() == {a: False, b: False}
+    assert current("") == {a: False, b: False}
+    assert current(other) == {a: False, b: True}
+    raw_new, _ = deps.sessions.create(device="iPhone · Safari")  # signed in again later
+    client.cookies.set(SESSION_COOKIE, raw_new)
+    assert current(FCM) == {a: True, b: False}
 
 
 def test_same_endpoint_updates_its_row(ctx, engine):
@@ -136,7 +138,7 @@ def test_session_without_an_id_must_sign_in_again(ctx, engine):
     old = AdminSession(hash_session_id("old"), "tok")
     r = client.post("/admin/api/notifications/devices", json=subscription(), headers=h(old))
     assert r.status_code == 400 and "Sign in again" in r.json()["error"]
-    assert client.get("/admin/api/notifications").json()["this_session_remembered"] is False
+    assert client.get("/admin/api/notifications").json()["enabled"] is True
 
 
 def test_writes_need_csrf(ctx):
