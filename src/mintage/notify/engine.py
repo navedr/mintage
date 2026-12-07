@@ -91,8 +91,10 @@ class Notifier:
 
     def baseline(self, conn: Connection) -> None:
         """Runs inside the transaction that adds the first device: everything that qualifies
-        now is recorded as handled, so the new device gets only what happens next."""
+        now is recorded as handled, and anything still held from earlier devices is dropped,
+        so the new device gets only what happens next."""
         now = self._clock()
+        notify_repo.clear_queue(conn)
         s = load_notify_settings(conn)
         alerts, problems = self._current(conn, s, now)
         today = now.astimezone(s.zone()).date()

@@ -4,7 +4,7 @@ import pytest
 
 from mintage.notify.engine import Notifier
 from mintage.notify.push import PushService
-from mintage.store import email_repo, repo
+from mintage.store import email_repo, notify_repo, repo
 from tests.factories import seed_item
 from tests.push_fakes import (
     FCM,
@@ -82,6 +82,22 @@ def test_baseline_on_first_enable(engine, cipher, item, notify):
     add_txns(engine, item, charge("lamp", "Lamp Co", 120.0))
     notifier.evaluate()
     assert sender.titles == ["Unusual charge: Lamp Co"]
+
+
+def test_baseline_drops_messages_held_for_earlier_devices(engine, cipher, item, notify):
+    notifier, sender = notify
+    with engine.begin() as c:  # held overnight for a device that has since been removed
+        notify_repo.enqueue(c, key="alert:new_merchant:old", type_="alerts",
+                            due_at="2026-11-29T07:00:00+00:00",
+                            payload={"message": {"type": "alerts", "title": "Old", "body": "b",
+                                                 "url": "/admin/", "tag": "t"},
+                                     "account_id": None, "merchant": None})
+        notifier.baseline(c)
+    add_device(engine, cipher)
+    with engine.connect() as c:
+        assert notify_repo.queued(c) == []
+    notifier.tick()  # outside quiet hours: a flush would send what was held
+    assert sender.sent == []
 
 
 def test_more_than_three_become_one_summary(engine, cipher, item, notify):

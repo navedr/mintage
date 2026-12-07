@@ -129,6 +129,10 @@ def queued(conn: Connection) -> list[RowMapping]:
     return list(conn.execute(select(q).order_by(q.c.id)).mappings())
 
 
+def clear_queue(conn: Connection) -> None:
+    conn.execute(delete(q))
+
+
 def delete_queued(conn: Connection, ids: list[int]) -> None:
     if ids:
         conn.execute(delete(q).where(q.c.id.in_(ids)))
