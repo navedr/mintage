@@ -20,6 +20,7 @@ notifications and the underlying alert rules customizable in Settings.
 | Customization | Per-type on/off and timing; alert thresholds; per-account and per-merchant mutes; per-device type choices. |
 | Thresholds | Shared: the same "unusual" settings drive notifications, Overview's Worth a look, and the `unusual_activity` MCP tool. |
 | Mutes | Notifications only: muted accounts and merchants still appear everywhere in the app. |
+| Fast loading | The worker caches the app's own code (JS, CSS, fonts, page shell) so it opens without the network; the bundle is split per page. Financial data is never cached on the device. |
 | Optional | Push is off unless `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` are set. The PWA shell and remembered devices work without them. |
 
 ## 1. App shell and sessions
@@ -34,11 +35,33 @@ notifications and the underlying alert rules customizable in Settings.
   `cache-control: no-cache` (served before the SPA catch-all, which would otherwise return
   index.html, and outside `/admin/assets/`, which is cached immutably for a year). The
   manifest route uses the same header.
-- The worker handles only `push` (show the notification) and `notificationclick` (focus an
-  open Mintage window and navigate it, or open one, to the notification's URL). It must
-  only navigate to same-origin `/admin/` paths. It caches nothing: no API responses and no
-  offline copy of financial data. Offline, the app shows its usual "can't reach Mintage"
-  load error.
+- The worker handles `push` (show the notification), `notificationclick` (focus an open
+  Mintage window and navigate it, or open one, to the notification's URL; only same-origin
+  `/admin/` paths), and `fetch` for the app's own code (below).
+### Fast loading
+
+- **App code is cached on the device.** The build (via `vite-plugin-pwa` in
+  `injectManifest` mode, so the worker source stays ours) emits a precache list of every
+  hashed file in `/admin/assets/` plus the page shell. The worker caches them on install.
+  - Hashed assets: cache first (their names change whenever their content does).
+  - Navigations under `/admin/` (the page shell): served from the cache at once, then
+    refreshed in the background. A new deploy installs a new worker, which takes over on
+    the next app launch; the old shell keeps working because the old hashed files it
+    references stay cached until then.
+  - Old caches are deleted when a new worker activates.
+- **Never cached:** `/admin/api/*`, `/admin/login`, `/admin/callback`, `/admin/google/*`,
+  `/mcp`, `/auth/*`, the manifest and the worker itself. These always go to the network,
+  so no financial data, tokens or sign-in responses are stored on the device. A cached
+  shell whose session has expired loads instantly and then shows the sign-in page as
+  today.
+- **Smaller bundle.** Each route is loaded with `React.lazy` and the charts library sits
+  in its own chunk, so the first visit downloads only the Overview's code and the
+  sign-in page downloads no chart code. Target: the code needed to show Overview is at
+  most half of today's single 1 MB file (uncompressed), checked by a build-size test.
+- Offline, the cached app opens and pages show their usual "can't reach Mintage" error.
+
+### Security headers
+
 - The CSP is unchanged: manifest and worker are same-origin, so `default-src 'self'` and
   `script-src 'self'` already allow them.
 - Icons are generated once from an SVG mark committed to `web/public/` and built into the
@@ -202,7 +225,10 @@ HH:MM times, IANA time zone names, mute keys that exist).
 Offline; a fake push sender records sends; a fake clock drives the loop.
 
 - PWA: manifest and worker routes return the right content type and `no-cache`, are not
-  swallowed by the SPA catch-all; the worker only navigates to same-origin `/admin/`.
+  swallowed by the SPA catch-all; the worker only navigates to same-origin `/admin/`; the
+  worker's fetch routing caches hashed assets and the shell and never API, sign-in, MCP
+  or OAuth paths (unit-tested against the worker's route matcher); the build-size check
+  for the Overview's initial code.
 - Sessions: remembered vs ordinary lifetimes (idle and absolute), the checkbox round trip
   through OAuth, sign-out removes the session and its push device.
 - Push: endpoint allowlist (accepts the four services, rejects others and non-HTTPS),
@@ -230,5 +256,6 @@ Offline; a fake push sender records sends; a fake clock drives the loop.
 
 ## Out of scope
 
-Email or SMS delivery; notifications for investments; balance thresholds; offline mode;
-notification history inside the app; multiple users.
+Caching financial data on the device; email or SMS delivery; notifications for investments; balance thresholds;
+notification history inside the app; multiple users; offline use beyond opening the
+app.
