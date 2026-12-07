@@ -7,6 +7,7 @@ import {
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { NavLink, Outlet, useLocation } from "react-router";
 import { ReloadBoundary } from "@/components/ReloadBoundary";
+import { useHashScroll } from "@/hooks/useHashScroll";
 import { ThemeSwitch } from "@/components/ThemeSwitch";
 import { api } from "@/lib/api";
 import { isStandalone } from "@/lib/pwa";
@@ -151,6 +152,7 @@ function upgradeToRemembered(onUpgraded: () => void) {
 
 export function Layout() {
   const { pathname } = useLocation();
+  useHashScroll();
   const qc = useQueryClient();
   useEffect(() => {
     // The Notifications page says a push lives only as long as the sign-in: refresh what it shows.
