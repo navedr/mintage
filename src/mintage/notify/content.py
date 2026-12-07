@@ -93,3 +93,50 @@ def summary(type_: str, count: int) -> Message:
                        ALERTS_URL, "alerts-summary")
     return Message("connection", f"{count} connection problems",
                    "Open Settings → Banks to fix them.", BANKS_URL, "connection-summary")
+
+
+RECURRING_URL = "/admin/recurring"
+SPENDING_URL = "/admin/spending"
+
+
+def category_label(code: str | None) -> str:
+    return (code or "UNCATEGORIZED").replace("_", " ").capitalize()
+
+
+def bill(item: dict, days: int, key: str) -> Message:
+    """An active recurring charge (from rows.recurring_summary) due in `days` days."""
+    when = "today" if days == 0 else "tomorrow" if days == 1 else f"in {days} days"
+    body = f"Usually {money(item['typical_cents'], item['currency'])}"
+    if item["accounts"]:
+        acct = item["accounts"][0]  # most recently used
+        body += f" on {account_label(acct['name'], acct['mask'])}"
+    return Message("bills", f"{trim(item['merchant'])} {when}", body, RECURRING_URL, key)
+
+
+AWAY_LABELS = {"alerts": ("unusual charge", "unusual charges"),
+               "connection": ("connection problem", "connection problems")}
+
+
+def away_summary(counts: dict[str, int]) -> Message:
+    """One message for a quiet-hours flush of more than 3, whatever their types."""
+    total = sum(counts.values())
+    parts = [f"{n} {AWAY_LABELS[t][0] if n == 1 else AWAY_LABELS[t][1]}"
+             for t, n in counts.items() if n and t in AWAY_LABELS]
+    type_ = "alerts" if counts.get("alerts") else "connection"  # both are urgent
+    return Message(type_, f"{total} notifications while you were away", " · ".join(parts),
+                   "/admin/dashboard", "away-summary")
+
+
+def digest(total_cents: int, usual_cents: int, top: dict | None, to_review: int,
+           currency: str) -> Message:
+    parts = []
+    if usual_cents > 0:
+        pct = round(abs(total_cents - usual_cents) * 100 / usual_cents)
+        direction = "under" if total_cents < usual_cents else "over"
+        parts.append("about usual" if pct == 0 else f"{pct}% {direction} usual")
+    if top is not None:
+        parts.append(f"top: {category_label(top['key'])} "
+                     f"{whole_money(top['total_cents'], currency)}")
+    parts.append(f"{to_review} to review" if to_review else "nothing to review")
+    return Message("digest", f"Your week: {whole_money(total_cents, currency)} spent",
+                   " · ".join(parts), SPENDING_URL, "digest")

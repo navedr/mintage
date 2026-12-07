@@ -35,7 +35,7 @@ from mintage.gmail.gateway import GoogleGateway
 from mintage.gmail.service import EmailService
 from mintage.gmail.tools import register_email_tools
 from mintage.mcp_auth import RegistrationLimitMiddleware, build_auth, cull_loop
-from mintage.notify.engine import Notifier
+from mintage.notify.engine import Notifier, notify_loop
 from mintage.notify.push import PushService, WebPushSender
 from mintage.plaid_gateway import PlaidGateway
 from mintage.store.db import init_db, make_engine
@@ -136,11 +136,12 @@ def create_app(settings: Settings, *, gateway=None, github=None, google=None, pu
     executor = executor or ThreadPoolExecutor(max_workers=1, thread_name_prefix="mintage-sync")
     sync = SyncEngine(engine, gateway, cipher, clock)
 
+    sessions = SessionStore(engine, clock)
     push = None
     if settings.push_enabled:
         sender = push_sender or WebPushSender(settings.vapid_private_key, settings.vapid_subject)
         push = PushService(engine, cipher, sender, clock, executor=push_executor)
-    notifier = Notifier(engine, push, clock) if push is not None else None
+    notifier = Notifier(engine, push, clock, sessions=sessions) if push is not None else None
     on_change = notifier.request_evaluation if notifier is not None else None
     sync.on_finished = on_change
 
@@ -156,7 +157,7 @@ def create_app(settings: Settings, *, gateway=None, github=None, google=None, pu
     if email_service is not None:
         register_email_tools(mcp, email_service)
 
-    deps = AdminDeps(settings=settings, engine=engine, sessions=SessionStore(engine, clock),
+    deps = AdminDeps(settings=settings, engine=engine, sessions=sessions,
                      github=github, gateway=gateway, sync=sync, cipher=cipher,
                      executor=executor, clock=clock, google=google, push=push, notifier=notifier)
     register_auth_routes(mcp, deps)
@@ -199,10 +200,12 @@ def create_app(settings: Settings, *, gateway=None, github=None, google=None, pu
                 backup_task = asyncio.create_task(backup_loop(
                     engine, settings.data_dir, settings.backup_time_utc, settings.backup_keep,
                     clock))
+            notify_task = (asyncio.create_task(notify_loop(notifier))
+                           if notifier is not None else None)
             try:
                 yield state
             finally:
-                for t in (task, cull_task, backup_task):
+                for t in (task, cull_task, backup_task, notify_task):
                     if t:
                         t.cancel()
                         with contextlib.suppress(asyncio.CancelledError):
