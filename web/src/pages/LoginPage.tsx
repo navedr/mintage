@@ -38,6 +38,17 @@ function GitHubMark() {
   );
 }
 
+/** Where the checkbox choice is kept, so the installed app knows it once sign-in is done. */
+export const REMEMBER_KEY = "mintage.remember";
+
+function storeRemember(on: boolean) {
+  try {
+    localStorage.setItem(REMEMBER_KEY, on ? "1" : "0");
+  } catch {
+    // storage unavailable: the app then keeps its default
+  }
+}
+
 export function LoginPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -46,6 +57,9 @@ export function LoginPage() {
   const [remember, setRemember] = useState(true);
   const rememberId = useId();
   const href = standalone && remember ? `${GITHUB_START}?remember=1` : GITHUB_START;
+
+  // Set at first render and on every change, so the choice is there whichever way sign-in goes.
+  useEffect(() => { if (standalone) storeRemember(remember); }, [standalone, remember]);
 
   // Already signed in (e.g. an old bookmark): go straight to the Overview. Plain fetch, not the
   // api client, whose 401 handling would send us back here.

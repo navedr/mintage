@@ -75,4 +75,15 @@ describe("loginNote", () => {
     expect(screen.getByRole("link", { name: /sign in with github/i }))
       .toHaveAttribute("href", "/admin/login/github");
   });
+
+  it("stores the Remember choice for the app to use after sign-in", async () => {
+    localStorage.clear();
+    stubStandalone(true);
+    renderAt("/login");
+    await waitFor(() => expect(localStorage.getItem("mintage.remember")).toBe("1"));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Remember this device" }));
+    expect(localStorage.getItem("mintage.remember")).toBe("0");
+    await userEvent.click(screen.getByRole("checkbox", { name: "Remember this device" }));
+    expect(localStorage.getItem("mintage.remember")).toBe("1");
+  });
 });

@@ -1,4 +1,4 @@
-import { type ReactNode, Suspense, useId, useState } from "react";
+import { type ReactNode, Suspense, useEffect, useId, useState } from "react";
 import {
   Bell, ChartArea, Landmark, ListChecks, LogOut, Mail, Menu, PieChart, Receipt, Repeat, SlidersHorizontal,
   TrendingUp, Wallet, X,
@@ -8,6 +8,7 @@ import { NavLink, Outlet, useLocation } from "react-router";
 import { ReloadBoundary } from "@/components/ReloadBoundary";
 import { ThemeSwitch } from "@/components/ThemeSwitch";
 import { api } from "@/lib/api";
+import { isStandalone } from "@/lib/pwa";
 import { cn } from "@/lib/utils";
 
 export const MAIN_LINKS = [
@@ -134,8 +135,22 @@ function PhoneBar() {
   );
 }
 
+/** The remember flag does not survive iOS's GitHub round trip, so the installed app upgrades its
+ * own session once it is signed in, unless the owner unticked Remember this device. */
+function upgradeToRemembered() {
+  try {
+    if (!isStandalone() || localStorage.getItem("mintage.remember") === "0") return;
+  } catch {
+    return;
+  }
+  api.session()
+    .then((s) => (s.remembered ? undefined : api.rememberSession()))
+    .catch(() => undefined);
+}
+
 export function Layout() {
   const { pathname } = useLocation();
+  useEffect(upgradeToRemembered, []);
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[15rem_1fr]">
       <PhoneBar />

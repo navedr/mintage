@@ -356,6 +356,8 @@ export type AlertThresholds = {
 };
 export type AlertThresholdsPayload = AlertThresholds & { defaults: AlertThresholds };
 
+export type SessionInfo = { csrf: string; remembered: boolean };
+
 export type RememberedDevice = {
   id: number;
   name: string;

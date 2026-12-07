@@ -121,6 +121,29 @@ class SessionStore:
                          .values(last_seen_at=iso(now)))
             return AdminSession(row.id_hash, row.csrf_token, row.id, bool(row.remembered))
 
+    def remember(self, raw: str | None) -> bool:
+        """Upgrades a live session to a remembered one (the installed app does this after sign-in,
+        since the flag does not survive iOS's GitHub round trip). Expiry is measured from
+        created_at. Returns False for a missing or expired session, which is never revived."""
+        if not raw:
+            return False
+        id_hash = hash_session_id(raw)
+        now = self._clock()
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                select(admin_sessions).where(admin_sessions.c.id_hash == id_hash)).first()
+            if row is None:
+                return False
+            if _expired(row, now):
+                _delete_sessions(conn, admin_sessions.c.id_hash == id_hash)
+                return False
+            if not row.remembered:
+                conn.execute(update(admin_sessions).where(admin_sessions.c.id_hash == id_hash)
+                             .values(remembered=True, last_seen_at=iso(now),
+                                     expires_at=iso(parse_iso(row.created_at)
+                                                    + REMEMBER_ABSOLUTE_TTL)))
+        return True
+
     def remembered_sessions(self) -> list[dict]:
         """Live remembered sessions, most recently used first."""
         now = self._clock()

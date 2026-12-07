@@ -1,7 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "@/lib/api";
 import { Layout, PageHeader } from "./Layout";
 
 function Broken(): never {
@@ -159,5 +160,62 @@ describe("Layout reload boundary", () => {
     } finally {
       vi.restoreAllMocks();
     }
+  });
+});
+
+describe("Layout remembered-session upgrade", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  function setup(opts: { standalone: boolean; pref?: string; remembered: boolean }) {
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({
+      matches: opts.standalone, addEventListener() {}, removeEventListener() {},
+    }));
+    if (opts.pref !== undefined) localStorage.setItem("mintage.remember", opts.pref);
+    const session = vi.spyOn(api, "session")
+      .mockResolvedValue({ csrf: "c", remembered: opts.remembered });
+    const remember = vi.spyOn(api, "rememberSession").mockResolvedValue({ remembered: true });
+    renderAt("/dashboard");
+    return { session, remember };
+  }
+
+  it("upgrades in the installed app when remembered is false and the choice isn't 0", async () => {
+    const { remember } = setup({ standalone: true, pref: "1", remembered: false });
+    await waitFor(() => expect(remember).toHaveBeenCalledTimes(1));
+  });
+
+  it("upgrades when no choice was stored", async () => {
+    const { remember } = setup({ standalone: true, remembered: false });
+    await waitFor(() => expect(remember).toHaveBeenCalledTimes(1));
+  });
+
+  it("does nothing in a browser tab", async () => {
+    const { session, remember } = setup({ standalone: false, pref: "1", remembered: false });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(session).not.toHaveBeenCalled();
+    expect(remember).not.toHaveBeenCalled();
+  });
+
+  it("does nothing when the choice is 0", async () => {
+    const { session, remember } = setup({ standalone: true, pref: "0", remembered: false });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(session).not.toHaveBeenCalled();
+    expect(remember).not.toHaveBeenCalled();
+  });
+
+  it("does nothing when the session is already remembered", async () => {
+    const { session, remember } = setup({ standalone: true, pref: "1", remembered: true });
+    await waitFor(() => expect(session).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(remember).not.toHaveBeenCalled();
+  });
+
+  it("ignores a failed upgrade", async () => {
+    const { remember } = setup({ standalone: true, remembered: false });
+    remember.mockRejectedValue(new Error("boom"));
+    await waitFor(() => expect(remember).toHaveBeenCalled());
   });
 });

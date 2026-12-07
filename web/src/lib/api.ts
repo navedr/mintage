@@ -2,7 +2,7 @@ import type {
   AlertThresholds, AlertThresholdsPayload, Alerts, CategoryDetail, Dashboard, EmailAccounts,
   Investments, LinkTokenRequest, Merchant, NetWorth, NetWorthRange, NotificationsStatus,
   NotifySettings, NotifyType, Overview, PushSubscriptionBody, Recurring, RememberedDevice,
-  SettingsPayload, SettingsUpdate, Spending, TxnPage,
+  SessionInfo, SettingsPayload, SettingsUpdate, Spending, TxnPage,
 } from "./types";
 
 export class ApiError extends Error {
@@ -36,7 +36,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 async function token(): Promise<string> {
   if (!csrf) {
-    csrf = (await request<{ csrf: string }>("/admin/api/session")).csrf;
+    csrf = (await request<SessionInfo>("/admin/api/session")).csrf;
   }
   return csrf;
 }
@@ -118,6 +118,9 @@ export const api = {
   devices: () => request<{ devices: RememberedDevice[] }>("/admin/api/devices"),
   signOutDevice: (id: number) =>
     mutate<{ ok: true; signed_out_current: boolean }>(`/admin/api/devices/${id}/sign-out`, "POST"),
+  session: () => request<SessionInfo>("/admin/api/session"),
+  /** The installed app upgrades its own session to a remembered one after sign-in. */
+  rememberSession: () => mutate<{ remembered: true }>("/admin/api/session/remember", "POST"),
   logout: () => mutate<{ ok: true }>("/admin/api/logout", "POST"),
 };
 
