@@ -185,6 +185,22 @@ def test_web_push_sender_call(monkeypatch):
         assert sender.send(sub, b"{}", ttl=1, urgency="high") == 0
 
 
+def test_send_errors_are_logged_by_type_only(monkeypatch, caplog):
+    def failing(**kwargs):
+        raise requests.ConnectionError(f"Max retries exceeded with url: {FCM} (Best Buy)")
+
+    monkeypatch.setattr(push, "webpush", failing)
+    sender = push.WebPushSender("private-key", "mailto:owner@example.com")
+    with caplog.at_level(logging.INFO, logger="mintage.push"):
+        assert sender.send(push.Subscription(FCM, P256DH, AUTH), b"{}", ttl=1,
+                           urgency="high") == 0
+    [record] = caplog.records
+    assert record.levelno == logging.WARNING
+    line = JsonFormatter().format(record)
+    assert json.loads(line)["error_code"] == "ConnectionError"
+    assert "fcm" not in line and "Best Buy" not in line and "Max retries" not in line
+
+
 def test_push_sessions_never_follow_redirects(monkeypatch):
     seen = {}
 

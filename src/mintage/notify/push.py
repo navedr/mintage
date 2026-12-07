@@ -142,7 +142,10 @@ class WebPushSender:
                 requests_session=self._session)
         except WebPushException as exc:
             resp = exc.response
-        except Exception:  # noqa: BLE001 - py_vapid/http_ece/requests errors: one device, not the batch
+        except Exception as exc:  # noqa: BLE001 - py_vapid/http_ece/requests errors: one device, not the batch
+            # Only the error's type: its message can carry the push address.
+            log.warning("push send error", extra={"event": "push",
+                                                  "error_code": type(exc).__name__})
             return 0
         return int(resp.status_code) if resp is not None else 0
 
