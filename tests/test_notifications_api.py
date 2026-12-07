@@ -164,6 +164,43 @@ def test_first_device_records_a_baseline_instead_of_pushing_old_alerts(ctx, engi
     assert sender.sent == []
 
 
+def test_first_enable_saves_the_zone_before_the_baseline(ctx, engine, cipher):
+    """At 12:00 UTC on 29 Nov it is already 30 Nov in Auckland: a charge dated 30 Nov is in
+    the local 3-day window but not in the UTC one, so a UTC baseline would miss it."""
+    client, deps, session, sender = ctx
+    item = seed_item(engine, cipher)
+    with engine.begin() as c:
+        repo.apply_sync(c, item_id=item, accounts=[plaid_account()], modified=[], removed=[],
+                        cursor="c", now="2026-11-29T01:00:00+00:00",
+                        added=[plaid_txn(transaction_id="tv", merchant_name="TV Store",
+                                         amount=900.0, date=date(2026, 11, 30))])
+    r = client.post("/admin/api/notifications/devices",
+                    json=subscription(timezone="Pacific/Auckland"), headers=h(session))
+    assert r.status_code == 201
+    assert client.get("/admin/api/notifications/settings").json()["timezone"] == (
+        "Pacific/Auckland")
+    with engine.connect() as c:
+        assert notify_repo.existing_keys(c, ["alert:new_merchant:tv"]) == {
+            "alert:new_merchant:tv"}
+    deps.notifier.evaluate()
+    assert sender.sent == []
+
+
+def test_subscribe_keeps_a_stored_zone_and_rejects_unknown_ones(ctx):
+    client, _, session, _ = ctx
+    settings = client.get("/admin/api/notifications/settings").json()
+    client.put("/admin/api/notifications/settings",
+               json={**settings, "timezone": "America/New_York"}, headers=h(session))
+    bad = client.post("/admin/api/notifications/devices",
+                      json=subscription(timezone="Nowhere/City"), headers=h(session))
+    assert bad.status_code == 400 and "time zone" in bad.json()["error"]
+    r = client.post("/admin/api/notifications/devices",
+                    json=subscription(timezone="America/Los_Angeles"), headers=h(session))
+    assert r.status_code == 201
+    assert client.get("/admin/api/notifications/settings").json()["timezone"] == (
+        "America/New_York")
+
+
 def test_notification_settings_api(ctx, engine, cipher):
     client, _, session, _ = ctx
     item = seed_item(engine, cipher)

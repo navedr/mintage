@@ -100,8 +100,9 @@ export const api = {
     mutate<{ ok: true }>(`/admin/api/email/${id}/hidden`, "POST", { hidden }),
   removeEmail: (id: number) => mutate<{ ok: true }>(`/admin/api/email/${id}/remove`, "POST"),
   notifications: () => request<NotificationsStatus>("/admin/api/notifications"),
-  addPushDevice: (sub: PushSubscriptionBody) =>
-    mutate<{ id: number }>("/admin/api/notifications/devices", "POST", sub),
+  /** `timezone` (this browser's) becomes the notification zone if none is stored yet. */
+  addPushDevice: (sub: PushSubscriptionBody, timezone: string) =>
+    mutate<{ id: number }>("/admin/api/notifications/devices", "POST", { ...sub, timezone }),
   setPushDeviceTypes: (id: number, types: NotifyType[]) =>
     mutate<{ ok: true }>(`/admin/api/notifications/devices/${id}`, "POST", { types }),
   removePushDevice: (id: number) =>

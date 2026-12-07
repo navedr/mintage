@@ -5,6 +5,7 @@ A push device belongs to the session that subscribed it and is deleted with that
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 
 from fastmcp import FastMCP
 from sqlalchemy import Connection, select
@@ -17,7 +18,9 @@ from mintage.admin.sessions import device_name
 from mintage.clock import iso
 from mintage.notify.push import TEST_MESSAGE, PushError, parse_subscription
 from mintage.notify.settings import (
+    ZONE_ERROR,
     NotifySettingsError,
+    is_zone,
     load_notify_settings,
     parse_settings,
     save_notify_settings,
@@ -100,6 +103,9 @@ def register_notifications_api(mcp: FastMCP, deps: AdminDeps) -> None:
             types = _types(body["types"])
             if types is None:
                 return json_error(400, TYPES_ERROR)
+        zone = body.get("timezone")  # this phone's zone, used only while none is stored
+        if zone is not None and not is_zone(zone):
+            return json_error(400, ZONE_ERROR)
         name = device_name(request.headers.get("user-agent"))
 
         def save() -> int:
@@ -107,6 +113,11 @@ def register_notifications_api(mcp: FastMCP, deps: AdminDeps) -> None:
             # writes and the device row commit together, so an evaluation sees both or neither.
             # Its writes are insert_ignore, so racing the push thread only drops a duplicate.
             with deps.engine.begin() as conn:
+                if zone is not None:
+                    stored = load_notify_settings(conn)
+                    if stored.timezone is None:  # before the baseline, which uses local dates
+                        save_notify_settings(conn, replace(stored, timezone=zone),
+                                             iso(deps.clock()))
                 if deps.notifier is not None and notify_repo.count_devices(conn) == 0:
                     deps.notifier.baseline(conn)
                 return notify_repo.upsert_device(

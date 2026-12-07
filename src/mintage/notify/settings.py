@@ -61,6 +61,14 @@ def _zones() -> frozenset[str]:
     return frozenset(available_timezones())
 
 
+def is_zone(name: object) -> bool:
+    """An IANA time zone name Mintage knows, such as America/New_York."""
+    return isinstance(name, str) and name in _zones()
+
+
+ZONE_ERROR = "Choose a time zone such as America/New_York."
+
+
 def to_dict(s: NotifySettings) -> dict:
     return {
         "types": [t for t in TYPES if t in s.types],
@@ -107,8 +115,8 @@ def parse_settings(data: object, *, account_exists: Callable[[str], bool] | None
     if not isinstance(quiet, dict) or not isinstance(quiet.get("enabled", d.quiet_enabled), bool):
         raise NotifySettingsError("Quiet hours need enabled (true or false), start and end.")
     tz = data.get("timezone", d.timezone)
-    if tz is not None and (not isinstance(tz, str) or tz not in _zones()):
-        raise NotifySettingsError("Choose a time zone such as America/New_York.")
+    if tz is not None and not is_zone(tz):
+        raise NotifySettingsError(ZONE_ERROR)
     over = data.get("over_limit_cents", d.over_limit_cents)
     if over is not None and (isinstance(over, bool) or not isinstance(over, int)
                              or not OVER_LIMIT_RANGE[0] <= over <= OVER_LIMIT_RANGE[1]):

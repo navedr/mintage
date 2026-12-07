@@ -73,7 +73,7 @@ describe("NotificationsPage", () => {
     expect(screen.queryByRole("button", { name: "Enable on this device" })).toBeNull();
   });
 
-  it("enables this device and saves the browser's time zone the first time", async () => {
+  it("enables this device, sending the browser's time zone with it and saving no settings", async () => {
     vi.mocked(push.subscribeThisDevice).mockResolvedValue(
       { endpoint: "https://fcm.googleapis.com/x", keys: { p256dh: "p", auth: "a" } });
     const add = vi.spyOn(apiModule.api, "addPushDevice").mockResolvedValue({ id: 7 });
@@ -83,9 +83,9 @@ describe("NotificationsPage", () => {
     await waitFor(() => expect(push.saveDeviceId).toHaveBeenCalledWith(7));
     expect(push.subscribeThisDevice).toHaveBeenCalledWith("BPUB");
     expect(add).toHaveBeenCalledWith(
-      { endpoint: "https://fcm.googleapis.com/x", keys: { p256dh: "p", auth: "a" } });
-    expect(save).toHaveBeenCalledWith(expect.objectContaining(
-      { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+      { endpoint: "https://fcm.googleapis.com/x", keys: { p256dh: "p", auth: "a" } },
+      Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(save).not.toHaveBeenCalled();
   });
 
   it("shows this device's types and sends a test", async () => {

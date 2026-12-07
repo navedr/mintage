@@ -38,6 +38,7 @@ const field = "mt-3 flex items-center justify-between gap-4";
 const select = "h-9 rounded-md border bg-background px-2";
 const day = (iso: string | null) => (iso ? shortDate(iso.slice(0, 10)) : "never");
 const onError = (e: unknown) => toast.error(errorText(e));
+const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 type Enabled = Extract<NotificationsStatus, { enabled: true }>;
 
@@ -76,7 +77,7 @@ function PushSections({ status }: { status: Enabled }) {
   if (!settings.data) return <LoadState error={settings.error} what="notification settings" />;
   return (
     <>
-      <ThisDevice status={status} settings={settings.data} />
+      <ThisDevice status={status} />
       {/* Remount when the stored settings change (e.g. the first enable saved the time zone),
           so a later save never writes back a stale draft. */}
       <TimingForm key={JSON.stringify(settings.data)} settings={settings.data} />
@@ -103,7 +104,7 @@ function TypeSwitches({ value, onChange, disabled, prefix = "" }: {
   );
 }
 
-function ThisDevice({ status, settings }: { status: Enabled; settings: NotifySettings }) {
+function ThisDevice({ status }: { status: Enabled }) {
   const qc = useQueryClient();
   const support = pushSupport();
   const [myId, setMyId] = useState<number | null>(() => savedDeviceId());
@@ -113,10 +114,9 @@ function ThisDevice({ status, settings }: { status: Enabled; settings: NotifySet
   const enable = useMutation({
     mutationFn: async () => {
       const sub = await subscribeThisDevice(status.public_key);
-      const { id } = await api.addPushDevice(sub);
-      if (settings.timezone === null) { // first enable: notifications follow this phone's zone
-        await api.saveNotifySettings({ ...settings, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
-      }
+      // The server keeps this zone only if none is stored (the first enable), and saves it
+      // before it baselines, so "today" there is this phone's day.
+      const { id } = await api.addPushDevice(sub, browserZone());
       return id;
     },
     onSuccess: (id) => {
@@ -261,7 +261,7 @@ function TimingForm({ settings }: { settings: NotifySettings }) {
       </label>
       <label className={field}>Time zone
         <Input className="w-56" value={draft.timezone ?? ""}
-               placeholder={Intl.DateTimeFormat().resolvedOptions().timeZone}
+               placeholder={browserZone()}
                onChange={(e) => set("timezone", e.target.value.trim() || null)} />
       </label>
       <label className={field}>Any charge over ($, notifications only)
