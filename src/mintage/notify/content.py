@@ -138,7 +138,8 @@ def away_summary(counts: dict[str, int]) -> Message:
     total = sum(counts.values())
     parts = [f"{n} {AWAY_LABELS[t][0] if n == 1 else AWAY_LABELS[t][1]}"
              for t, n in counts.items() if n and t in AWAY_LABELS]
-    type_ = next((t for t in AWAY_LABELS if counts.get(t)), "alerts")  # devices get it for any of them
+    # Delivered to devices that take any of the types, so this only labels the message.
+    type_ = next((t for t in AWAY_LABELS if counts.get(t)), "alerts")
     return Message(type_, f"{total} notifications while you were away", " · ".join(parts),
                    "/admin/dashboard", "away-summary")
 

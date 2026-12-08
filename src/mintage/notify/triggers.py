@@ -13,8 +13,8 @@ from sqlalchemy import Connection
 from mintage.clock import parse_iso
 from mintage.insights import rows
 from mintage.insights import spending as insight_spending
-from mintage.insights.recurring import counts_by_rules
 from mintage.insights.alerts import AlertThresholds
+from mintage.insights.recurring import counts_by_rules
 from mintage.notify import content, schedule
 from mintage.notify.push import Message
 from mintage.notify.settings import NotifySettings
