@@ -100,7 +100,7 @@ Email is off unless you set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 | --- | --- | --- |
 | Unusual charge | "Unusual charge: Best Buy" · "$842.10 on Amex ••1004 · 5.0× your usual there" | As soon as a sync finds it (charges from the last 3 days) |
 | Charge over a limit | "Charge over $500: Delta" · "$612.40 on Visa ••2211" (tapping opens that transaction) | Same; off unless you set a limit |
-| Refund | "Refund: Amazon" · "$23.45 back on Visa ••2211" (tapping opens that transaction) | As soon as a sync finds it posted (last 3 days). Only money back under a category that counts as spending by your rules, so not paychecks, transfers or card payments |
+| Refund | "Refund: Amazon" · "$23.45 back on Visa ••2211" (tapping opens that transaction) | As soon as a sync finds it posted (last 3 days). Only money back under a category that counts as spending by your rules, so not paychecks, transfers or loan and card payments |
 | Connection problem | "Chase needs you to log in again" · "Transactions stopped updating Dec 4" | When a bank or Gmail account needs you; once per problem. After you repair a bank's login, nothing is checked until the repair sync finishes, so there is no false "isn't syncing" alert |
 | Upcoming bill | "Netflix tomorrow" · "Usually $22.99 on Visa ••2211" | At 08:00, same day, 1 or 3 days before (default 1) |
 | Weekly digest | "Your week: $1,240 spent" · "18% under usual · top: Groceries $410 · 2 to review" | Sunday 18:00 |

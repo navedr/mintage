@@ -61,14 +61,15 @@ def alert_candidates(conn: Connection, today: date, s: NotifySettings,
 
 def refund_candidates(conn: Connection, today: date, s: NotifySettings) -> list[Candidate]:
     """Posted money in from the last 3 days that counts as spending under the owner's rules
-    (categories and description phrases), so paychecks, transfers and card payments are out."""
+    (categories and description phrases), so paychecks and transfers are out. Loan payments
+    are out too: a mortgage or card account receiving a payment is not a refund."""
     since = today - timedelta(days=RECENT_DAYS - 1)
     rules = store_settings.load_rules(conn)
     return [Candidate(f"refund:{t['id']}", content.refund(t),
                       s.is_muted(t["account_id"], t["merchant"]), t["account_id"], t["merchant"])
             for t in rows.txn_rows(conn, since)  # posted, visible accounts; negative = money in
             if t["date"] <= today and t["amount_cents"] < 0
-            and counts_by_rules(rules, t, "out")]
+            and t["category_primary"] != "LOAN_PAYMENTS" and counts_by_rules(rules, t, "out")]
 
 
 def _item_problem(conn: Connection, item, now: datetime) -> str | None:

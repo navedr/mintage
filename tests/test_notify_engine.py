@@ -295,6 +295,7 @@ def test_refunds_notify_once_and_skip_income_transfers_and_never_count(engine, c
                     "GENERAL_MERCHANDISE_ONLINE_MARKETPLACES"),
              credit("pay", "Acme Corp", 2500.0, "INCOME", "INCOME_WAGES"),
              credit("xfer", "Savings", 300.0, "TRANSFER_IN", "TRANSFER_IN_ACCOUNT_TRANSFER"),
+             credit("mort", "Payment", 2689.31, "LOAN_PAYMENTS", "LOAN_PAYMENTS_MORTGAGE_PAYMENT"),
              credit("cb", "Card Rewards", 5.0, "GENERAL_SERVICES", "GENERAL_SERVICES_OTHER",
                     name="CASHBACK REWARD"),
              credit("old", "Target", 10.0, "GENERAL_MERCHANDISE",
