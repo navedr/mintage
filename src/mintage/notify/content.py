@@ -12,7 +12,8 @@ MAX_TEXT = 60
 ALERTS_URL = "/admin/dashboard#worth-a-look"
 BANKS_URL = "/admin/settings/banks"
 EMAIL_URL = "/admin/settings/email"
-SUMMARY_TYPES = ("alerts", "connection")
+TRANSACTIONS_URL = "/admin/transactions"
+SUMMARY_TYPES = ("alerts", "connection", "refunds")
 ITEM_TITLES = {
     "login_required": "{bank} needs you to log in again",
     "pending_expiration": "{bank} needs you to log in again soon",
@@ -64,12 +65,23 @@ def unusual_charge(item: dict) -> Message:
 
 def over_limit(txn: dict, limit_cents: int) -> Message:
     """A charge over the owner's notification-only limit (a row from rows.txn_rows)."""
-    # Opens that one transaction (the default 3-month period always covers the last 3 days).
-    url = "/admin/transactions?" + urlencode({"account": txn["account_id"], "txn": txn["id"]})
     title = f"Charge over {whole_money(limit_cents)}: {trim(txn['merchant']) or 'a merchant'}"
     body = (f"{money(txn['amount_cents'], txn['currency'])} on "
             f"{account_label(txn['account_name'], txn['account_mask'])}")
-    return Message("alerts", title, body, url, f"alert:over:{txn['id']}")
+    return Message("alerts", title, body, txn_url(txn), f"alert:over:{txn['id']}")
+
+
+def txn_url(txn: dict) -> str:
+    """Opens that one transaction (the default 3-month period always covers the last 3 days)."""
+    return "/admin/transactions?" + urlencode({"account": txn["account_id"], "txn": txn["id"]})
+
+
+def refund(txn: dict) -> Message:
+    """Money back from a merchant: a posted inflow that counts as spending (rows.txn_rows)."""
+    body = (f"{money(-txn['amount_cents'], txn['currency'])} back on "
+            f"{account_label(txn['account_name'], txn['account_mask'])}")
+    return Message("refunds", f"Refund: {trim(txn['merchant']) or 'a merchant'}", body,
+                   txn_url(txn), f"refund:{txn['id']}")
 
 
 def item_problem(kind: str, institution: str | None, item_id: int,
@@ -91,6 +103,9 @@ def summary(type_: str, count: int) -> Message:
     if type_ == "alerts":
         return Message("alerts", f"{count} unusual charges", "Open Worth a look to review them.",
                        ALERTS_URL, "alerts-summary")
+    if type_ == "refunds":
+        return Message("refunds", f"{count} refunds", "Open Transactions to see them.",
+                       TRANSACTIONS_URL, "refunds-summary")
     return Message("connection", f"{count} connection problems",
                    "Open Settings → Banks to fix them.", BANKS_URL, "connection-summary")
 
@@ -114,7 +129,8 @@ def bill(item: dict, days: int, key: str) -> Message:
 
 
 AWAY_LABELS = {"alerts": ("unusual charge", "unusual charges"),
-               "connection": ("connection problem", "connection problems")}
+               "connection": ("connection problem", "connection problems"),
+               "refunds": ("refund", "refunds")}
 
 
 def away_summary(counts: dict[str, int]) -> Message:
@@ -122,7 +138,7 @@ def away_summary(counts: dict[str, int]) -> Message:
     total = sum(counts.values())
     parts = [f"{n} {AWAY_LABELS[t][0] if n == 1 else AWAY_LABELS[t][1]}"
              for t, n in counts.items() if n and t in AWAY_LABELS]
-    type_ = "alerts" if counts.get("alerts") else "connection"  # both are urgent
+    type_ = next((t for t in AWAY_LABELS if counts.get(t)), "alerts")  # devices get it for any of them
     return Message(type_, f"{total} notifications while you were away", " · ".join(parts),
                    "/admin/dashboard", "away-summary")
 

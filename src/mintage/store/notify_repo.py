@@ -13,7 +13,7 @@ from mintage.store.schema import notification_queue as q
 from mintage.store.schema import notifications_sent as s
 from mintage.store.schema import push_devices as d
 
-TYPES = ("alerts", "connection", "bills", "digest")
+TYPES = ("alerts", "connection", "bills", "digest", "refunds")
 _CHUNK = 500  # keys per IN (...) query
 
 

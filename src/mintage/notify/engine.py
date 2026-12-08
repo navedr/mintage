@@ -25,7 +25,7 @@ from mintage.store import settings as store_settings
 
 log = logging.getLogger("mintage.notify")
 SUMMARY_OVER = 3  # more than this many new messages of one type at once: one summary instead
-QUIET_TYPES = ("alerts", "connection")  # bills and the digest are scheduled, so never held
+QUIET_TYPES = ("alerts", "connection", "refunds")  # bills and the digest are scheduled
 TICK_SECONDS = 60
 SWEEP_EVERY = timedelta(hours=1)
 
@@ -67,20 +67,21 @@ class Notifier:
     # ---- on the push thread ------------------------------------------------------
 
     def _current(self, conn: Connection, s: NotifySettings,
-                 now: datetime) -> tuple[list[Candidate], list[Candidate]]:
+                 now: datetime) -> tuple[list[Candidate], list[Candidate], list[Candidate]]:
         today = now.astimezone(s.zone()).date()
         thresholds = store_settings.load_thresholds(conn)
         return (triggers.alert_candidates(conn, today, s, thresholds),
-                triggers.connection_candidates(conn, now, s.zone()))
+                triggers.connection_candidates(conn, now, s.zone()),
+                triggers.refund_candidates(conn, today, s))
 
     def evaluate(self) -> None:
-        """Unusual charges, over-limit charges and connection problems."""
+        """Unusual charges, over-limit charges, connection problems and refunds."""
         now = self._clock()
         with self._engine.connect() as conn:
             if notify_repo.count_devices(conn) == 0:
                 return
             s = load_notify_settings(conn)
-            alerts, problems = self._current(conn, s, now)
+            alerts, problems, refunds = self._current(conn, s, now)
             stored = notify_repo.sent_keys(conn, "conn:")
         resolved = stored - {c.key for c in problems}
         if resolved:  # fixed since: a later breakage notifies again
@@ -88,6 +89,7 @@ class Notifier:
                 notify_repo.forget(conn, resolved)
         self._dispatch("alerts", alerts, s, now)
         self._dispatch("connection", problems, s, now)
+        self._dispatch("refunds", refunds, s, now)
 
     def baseline(self, conn: Connection) -> None:
         """Runs inside the transaction that adds the first device: everything that qualifies
@@ -96,9 +98,9 @@ class Notifier:
         now = self._clock()
         notify_repo.clear_queue(conn)
         s = load_notify_settings(conn)
-        alerts, problems = self._current(conn, s, now)
+        alerts, problems, refunds = self._current(conn, s, now)
         today = now.astimezone(s.zone()).date()
-        found = alerts + problems + triggers.bill_candidates(conn, today, s)
+        found = alerts + problems + refunds + triggers.bill_candidates(conn, today, s)
         for c in found:
             notify_repo.record_sent(conn, key=c.key, type_=c.message.type, now=iso(now),
                                     delivered=False)

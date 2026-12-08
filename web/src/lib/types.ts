@@ -319,7 +319,7 @@ export type EmailAccount = {
 };
 export type EmailAccounts = { enabled: boolean; accounts: EmailAccount[] };
 
-export type NotifyType = "alerts" | "connection" | "bills" | "digest";
+export type NotifyType = "alerts" | "connection" | "bills" | "digest" | "refunds";
 
 export type PushDevice = {
   id: number;

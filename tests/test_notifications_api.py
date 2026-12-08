@@ -72,7 +72,7 @@ def test_subscribe_stores_encrypted_keys_and_lists_no_endpoint(ctx, engine, ciph
     assert body["public_key"] == deps.settings.vapid_public_key
     assert body["devices"] == [{
         "id": device_id, "name": "iPhone · Safari",
-        "types": ["alerts", "connection", "bills", "digest"],
+        "types": ["alerts", "connection", "bills", "digest", "refunds"],
         "created_at": "2026-11-29T12:00:00+00:00", "last_success_at": None, "failures": 0,
         "disabled_reason": None, "current": True}]
     assert FCM not in client.get("/admin/api/notifications").text

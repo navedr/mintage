@@ -118,7 +118,7 @@ def _item(key: tuple, txns: list[dict], today: date) -> dict | None:
     }
 
 
-def _counts(rules: SpendingRules, r: dict, direction: str) -> bool:
+def counts_by_rules(rules: SpendingRules, r: dict, direction: str) -> bool:
     """Whether a transaction counts as spending (out) or income (in) under the owner's rules,
     including the description phrases (matched against the description and merchant)."""
     counts = rules.counts_as_spending if direction == "out" else rules.counts_as_income
@@ -141,7 +141,7 @@ def detect(txns: list[dict], today: date, rules: SpendingRules | None = None) ->
         if not r["merchant"] or r["amount_cents"] == 0:
             continue
         direction = "out" if r["amount_cents"] > 0 else "in"
-        if rules is not None and not _counts(rules, r, direction):
+        if rules is not None and not counts_by_rules(rules, r, direction):
             continue
         groups[(r["merchant"], direction, r["currency"] or "USD")].append(r)
     items = [it for key, rows in groups.items() if (it := _item(key, rows, today))]

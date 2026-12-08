@@ -103,7 +103,7 @@ def parse_settings(data: object, *, account_exists: Callable[[str], bool] | None
     types = data.get("types", list(d.types))
     if not isinstance(types, list) or any(t not in TYPES for t in types):
         raise NotifySettingsError(
-            "Notification types must be some of: alerts, connection, bills, digest.")
+            "Notification types must be some of: alerts, connection, bills, digest, refunds.")
     lead = data.get("bill_lead_days", d.bill_lead_days)
     if isinstance(lead, bool) or not isinstance(lead, int) or lead not in LEAD_DAYS:
         raise NotifySettingsError(

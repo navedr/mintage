@@ -22,6 +22,7 @@ const KEYS = {
 };
 const TYPES: { key: NotifyType; label: string }[] = [
   { key: "alerts", label: "Unusual charges" },
+  { key: "refunds", label: "Refunds" },
   { key: "connection", label: "Connection problems" },
   { key: "bills", label: "Upcoming bills" },
   { key: "digest", label: "Weekly digest" },

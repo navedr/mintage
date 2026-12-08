@@ -4,8 +4,10 @@ import pytest
 
 from mintage.notify.engine import Notifier
 from mintage.notify.push import PushService
+from mintage.spending import SpendingRules
 from mintage.store import email_repo, notify_repo, repo
-from tests.factories import seed_item
+from mintage.store import settings as store_settings
+from tests.factories import plaid_txn, seed_item
 from tests.push_fakes import (
     FCM,
     SYNCED,
@@ -274,3 +276,79 @@ def test_login_repaired_does_not_alert_on_stale_failures_before_the_repair_sync(
                              finished_at=SYNCED)
     notifier.evaluate()
     assert len(sender.sent) == 1 and sent(engine) == {}
+
+
+def credit(tid, merchant, amount, primary, detailed, name=None, day=date(2026, 11, 28)):
+    return plaid_txn(transaction_id=tid, merchant_name=merchant, amount=-amount, date=day,
+                     name=name or merchant.upper(),
+                     personal_finance_category={"primary": primary, "detailed": detailed})
+
+
+def test_refunds_notify_once_and_skip_income_transfers_and_never_count(engine, cipher, item,
+                                                                       notify):
+    notifier, sender = notify
+    add_device(engine, cipher)
+    with engine.begin() as conn:
+        store_settings.save_rules(conn, SpendingRules(never_count=("CASHBACK",)), NOW.isoformat())
+    add_txns(engine, item,
+             credit("ret", "Amazon", 23.45, "GENERAL_MERCHANDISE",
+                    "GENERAL_MERCHANDISE_ONLINE_MARKETPLACES"),
+             credit("pay", "Acme Corp", 2500.0, "INCOME", "INCOME_WAGES"),
+             credit("xfer", "Savings", 300.0, "TRANSFER_IN", "TRANSFER_IN_ACCOUNT_TRANSFER"),
+             credit("cb", "Card Rewards", 5.0, "GENERAL_SERVICES", "GENERAL_SERVICES_OTHER",
+                    name="CASHBACK REWARD"),
+             credit("old", "Target", 10.0, "GENERAL_MERCHANDISE",
+                    "GENERAL_MERCHANDISE_SUPERSTORES", day=date(2026, 11, 20)))
+    notifier.evaluate()
+    notifier.evaluate()
+    assert [s["payload"] for s in sender.sent] == [{
+        "title": "Refund: Amazon", "body": "$23.45 back on Checking ••0001",
+        "url": "/admin/transactions?account=acc-1&txn=ret", "tag": "refund:ret"}]
+    assert sent(engine) == {"refund:ret": True}
+
+
+def test_refunds_follow_types_mutes_and_quiet_hours(engine, cipher, item, notify, clock):
+    notifier, sender = notify
+    add_device(engine, cipher, types=["alerts"])
+    add_txns(engine, item, credit("r1", "Amazon", 5.0, "GENERAL_MERCHANDISE", None))
+    notifier.evaluate()
+    assert sender.sent == []  # this device doesn't take refunds
+    save_prefs(engine, muted_merchants=frozenset({"Amazon"}))
+    add_device(engine, cipher, endpoint=FCM + "b")
+    add_txns(engine, item, credit("r2", "Amazon", 6.0, "GENERAL_MERCHANDISE", None))
+    notifier.evaluate()
+    assert sender.sent == [] and sent(engine)["refund:r2"] is False
+    save_prefs(engine)
+    clock.now = datetime(2026, 11, 29, 23, 0, tzinfo=UTC)  # quiet hours
+    add_txns(engine, item, credit("r3", "Target", 7.0, "GENERAL_MERCHANDISE", None,
+                                  day=date(2026, 11, 29)))
+    notifier.evaluate()
+    assert sender.sent == []
+    clock.now = datetime(2026, 11, 30, 7, 1, tzinfo=UTC)
+    notifier.tick()
+    assert [s["payload"]["title"] for s in sender.sent] == ["Refund: Target"]
+
+
+def test_more_than_three_refunds_become_one_summary(engine, cipher, item, notify, clock):
+    notifier, sender = notify
+    add_device(engine, cipher)
+    add_txns(engine, item, *[credit(f"r{i}", f"Shop {i}", 10.0, "GENERAL_MERCHANDISE", None)
+                             for i in range(4)])
+    notifier.evaluate()
+    assert [s["payload"] for s in sender.sent] == [{
+        "title": "4 refunds", "body": "Open Transactions to see them.",
+        "url": "/admin/transactions", "tag": "refunds-summary"}]
+
+
+def test_refunds_held_overnight_join_the_away_summary(engine, cipher, item, notify, clock):
+    notifier, sender = notify
+    add_device(engine, cipher, types=["refunds"])
+    clock.now = datetime(2026, 11, 29, 23, 0, tzinfo=UTC)
+    add_txns(engine, item, *[credit(f"r{i}", f"Shop {i}", 10.0, "GENERAL_MERCHANDISE", None)
+                             for i in range(2)], charge("tv", "TV Store", 900.0),
+             charge("cam", "Camera Shop", 800.0))
+    notifier.evaluate()
+    clock.now = datetime(2026, 11, 30, 7, 1, tzinfo=UTC)
+    notifier.tick()
+    assert [(s["payload"]["title"], s["payload"]["body"]) for s in sender.sent] == [
+        ("4 notifications while you were away", "2 unusual charges · 2 refunds")]

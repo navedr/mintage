@@ -13,6 +13,7 @@ from sqlalchemy import Connection
 from mintage.clock import parse_iso
 from mintage.insights import rows
 from mintage.insights import spending as insight_spending
+from mintage.insights.recurring import counts_by_rules
 from mintage.insights.alerts import AlertThresholds
 from mintage.notify import content, schedule
 from mintage.notify.push import Message
@@ -56,6 +57,18 @@ def alert_candidates(conn: Connection, today: date, s: NotifySettings,
                                      s.is_muted(t["account_id"], t["merchant"]),
                                      t["account_id"], t["merchant"]))
     return out
+
+
+def refund_candidates(conn: Connection, today: date, s: NotifySettings) -> list[Candidate]:
+    """Posted money in from the last 3 days that counts as spending under the owner's rules
+    (categories and description phrases), so paychecks, transfers and card payments are out."""
+    since = today - timedelta(days=RECENT_DAYS - 1)
+    rules = store_settings.load_rules(conn)
+    return [Candidate(f"refund:{t['id']}", content.refund(t),
+                      s.is_muted(t["account_id"], t["merchant"]), t["account_id"], t["merchant"])
+            for t in rows.txn_rows(conn, since)  # posted, visible accounts; negative = money in
+            if t["date"] <= today and t["amount_cents"] < 0
+            and counts_by_rules(rules, t, "out")]
 
 
 def _item_problem(conn: Connection, item, now: datetime) -> str | None:

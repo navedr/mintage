@@ -15,7 +15,7 @@ Mintage is a self-hosted, read-only server that gives Claude access to your own 
 - **Investments**: gain or loss per holding against cost basis, allocation by account and type, and dividends, interest, fees and contributions by month.
 - **Transactions**: every transaction the way your bank shows it, filterable by account, period, merchant, category and text. Every merchant name opens a page with its history.
 - **Email** (Settings): connect Gmail accounts, hide them from Claude, reconnect or remove them.
-- **Notifications** (Settings): install the app on your phone, get alerts for unusual charges, connection problems, upcoming bills and a weekly digest, and set what counts as unusual (shared with Worth a look and Claude).
+- **Notifications** (Settings): install the app on your phone, get alerts for unusual charges, refunds, connection problems, upcoming bills and a weekly digest, and set what counts as unusual (shared with Worth a look and Claude).
 - **Settings**: link and fix banks, hide accounts from Claude, sync history, and the spending rules that decide what counts as spending or income.
 
 ## Safety model
@@ -100,13 +100,14 @@ Email is off unless you set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 | --- | --- | --- |
 | Unusual charge | "Unusual charge: Best Buy" · "$842.10 on Amex ••1004 · 5.0× your usual there" | As soon as a sync finds it (charges from the last 3 days) |
 | Charge over a limit | "Charge over $500: Delta" · "$612.40 on Visa ••2211" (tapping opens that transaction) | Same; off unless you set a limit |
+| Refund | "Refund: Amazon" · "$23.45 back on Visa ••2211" (tapping opens that transaction) | As soon as a sync finds it posted (last 3 days). Only money back under a category that counts as spending by your rules, so not paychecks, transfers or card payments |
 | Connection problem | "Chase needs you to log in again" · "Transactions stopped updating Dec 4" | When a bank or Gmail account needs you; once per problem. After you repair a bank's login, nothing is checked until the repair sync finishes, so there is no false "isn't syncing" alert |
 | Upcoming bill | "Netflix tomorrow" · "Usually $22.99 on Visa ••2211" | At 08:00, same day, 1 or 3 days before (default 1) |
 | Weekly digest | "Your week: $1,240 spent" · "18% under usual · top: Groceries $410 · 2 to review" | Sunday 18:00 |
 
 If a bill or digest run fails, the next check the same day retries it.
 
-Alerts and connection problems arriving during quiet hours (default 22:00-07:00) are held until they end. When they are released, more than three held messages of any type arrive as one "N notifications while you were away"; connection problems that were resolved meanwhile are dropped, and so are messages whose type you have since switched off or whose account or merchant you have since muted. Times follow the time zone saved when you first enable notifications (changeable in Settings). Each type can be turned off, each device can choose its types, and accounts or merchants can be muted (notifications only: they still show everywhere in the app). The "what counts as unusual" thresholds are shared with Worth a look and Claude's `unusual_activity` tool.
+Alerts, refunds and connection problems arriving during quiet hours (default 22:00-07:00) are held until they end. When they are released, more than three held messages of any type arrive as one "N notifications while you were away"; connection problems that were resolved meanwhile are dropped, and so are messages whose type you have since switched off or whose account or merchant you have since muted. Times follow the time zone saved when you first enable notifications (changeable in Settings). Each type can be turned off, each device can choose its types, and accounts or merchants can be muted (notifications only: they still show everywhere in the app). The "what counts as unusual" thresholds are shared with Worth a look and Claude's `unusual_activity` tool.
 
 **Privacy.** Notifications go from your server straight to your phone's push service (Apple's for iPhone, Google's for Android Chrome), end-to-end encrypted, so the push service can't read them. They show full detail (merchant, amount, account) on your lock screen; turn off lock-screen previews for Mintage in your phone's settings if you don't want that. No third-party notification service is involved. The installed app caches only its own code, never financial data.
 

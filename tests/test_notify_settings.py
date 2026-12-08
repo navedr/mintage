@@ -15,7 +15,7 @@ from mintage.store.schema import settings as settings_table
 def test_defaults_match_the_spec():
     assert parse_settings({}) == DEFAULT_NOTIFY
     assert to_dict(DEFAULT_NOTIFY) == {
-        "types": ["alerts", "connection", "bills", "digest"], "bill_lead_days": 1,
+        "types": ["alerts", "connection", "bills", "digest", "refunds"], "bill_lead_days": 1,
         "bill_time": "08:00", "digest_day": 6, "digest_time": "18:00",
         "quiet_hours": {"enabled": True, "start": "22:00", "end": "07:00"},
         "timezone": None, "over_limit_cents": None, "muted_accounts": [], "muted_merchants": []}
