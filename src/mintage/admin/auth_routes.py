@@ -34,10 +34,13 @@ def _challenge(verifier: str) -> str:
 
 
 def register_auth_routes(mcp: FastMCP, deps: AdminDeps) -> None:
-    """The owner signs in with GitHub; allowlisted viewers sign in with Google."""
+    """Viewers sign in with Google. The owner uses GitHub, or Google once OWNER_GOOGLE_EMAIL is
+    set, which turns GitHub off here. Claude's connector always uses GitHub (mcp_auth)."""
     github_uri = f"{deps.settings.base_url}/admin/callback"
     google_uri = deps.settings.google_login_redirect_uri
-    google_on = bool(deps.settings.viewer_emails) and deps.google is not None
+    owner_email = deps.settings.owner_google_email
+    google_on = bool(owner_email or deps.settings.viewer_emails) and deps.google is not None
+    github_on = not owner_email
     key = deps.settings.jwt_signing_key
 
     def start(provider: str, authorize_url, redirect_uri: str) -> RedirectResponse:
@@ -82,9 +85,9 @@ def register_auth_routes(mcp: FastMCP, deps: AdminDeps) -> None:
             return fail(400, "state_mismatch")
         return code, data["verifier"]
 
-    def signed_in(request: Request, viewer: str | None = None) -> RedirectResponse:
+    def signed_in(request: Request, google_email: str | None = None) -> RedirectResponse:
         raw_session, session = deps.sessions.create(
-            device=device_name(request.headers.get("user-agent")), viewer=viewer)
+            device=device_name(request.headers.get("user-agent")), google_email=google_email)
         resp = RedirectResponse("/admin", status_code=303)
         resp.set_cookie(SESSION_COOKIE, raw_session, max_age=int(ABSOLUTE_TTL.total_seconds()),
                         secure=True, httponly=True, samesite="lax", path="/")
@@ -95,10 +98,14 @@ def register_auth_routes(mcp: FastMCP, deps: AdminDeps) -> None:
     # /admin/login itself is the React sign-in page (served by the SPA); its buttons come here.
     @mcp.custom_route("/admin/login/github", methods=["GET"])
     async def github_login(request: Request):
+        if not github_on:  # e.g. the button on a sign-in page the installed app had cached
+            return RedirectResponse("/admin/login", status_code=303)
         return start("github", deps.github.authorize_url, github_uri)
 
     @mcp.custom_route("/admin/callback", methods=["GET"])
     async def github_callback(request: Request):
+        if not github_on:
+            return fail(403, "github_off")
         back = returned(request, "github")
         if isinstance(back, RedirectResponse):
             return back
@@ -116,7 +123,7 @@ def register_auth_routes(mcp: FastMCP, deps: AdminDeps) -> None:
     # Public: the sign-in page asks which buttons to show.
     @mcp.custom_route("/admin/api/sign-in", methods=["GET"])
     async def sign_in_options(request: Request):
-        return JSONResponse({"google": google_on})
+        return JSONResponse({"github": github_on, "google": google_on})
 
     if not google_on:
         return
@@ -136,6 +143,6 @@ def register_auth_routes(mcp: FastMCP, deps: AdminDeps) -> None:
                                             code_verifier=verifier, redirect_uri=google_uri)
         except GoogleError:
             return fail(400, "google_error")
-        if email not in deps.settings.viewer_emails:
+        if deps.sessions.role_for(email) is None:
             return fail(403, "user_not_allowed")
-        return signed_in(request, viewer=email)
+        return signed_in(request, google_email=email)

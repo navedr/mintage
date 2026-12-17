@@ -3,9 +3,9 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoginPage, loginNote } from "./LoginPage";
 
-function renderAt(url: string, sessionOk = false, google = false) {
+function renderAt(url: string, sessionOk = false, ways = { github: true, google: false }) {
   vi.stubGlobal("fetch", vi.fn((path: string) => Promise.resolve(
-    path === "/admin/api/sign-in" ? { ok: true, status: 200, json: async () => ({ google }) }
+    path === "/admin/api/sign-in" ? { ok: true, status: 200, json: async () => ways }
       : { ok: sessionOk, status: sessionOk ? 200 : 401 })));
   return render(
     <MemoryRouter initialEntries={[url]}>
@@ -22,7 +22,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("LoginPage", () => {
   it("offers GitHub sign-in and says who can sign in", async () => {
     renderAt("/login");
-    const link = screen.getByRole("link", { name: /sign in with github/i });
+    const link = await screen.findByRole("link", { name: /sign in with github/i });
     expect(link).toHaveAttribute("href", "/admin/login/github");
     expect(screen.getByText(/only the owner's github account/i)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -32,13 +32,26 @@ describe("LoginPage", () => {
 
   it("offers Google only when the server allows viewers", async () => {
     const { unmount } = renderAt("/login");
-    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/admin/api/sign-in", expect.anything()));
+    expect(await screen.findByRole("link", { name: /github/i })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /google/i })).toBeNull();
     unmount();
-    renderAt("/login", false, true);
+    renderAt("/login", false, { github: true, google: true });
     expect(await screen.findByRole("link", { name: /sign in with google/i }))
       .toHaveAttribute("href", "/admin/login/google");
     expect(screen.getByText(/view-only access/)).toBeInTheDocument();
+  });
+
+  it("shows only Google once the owner uses it too", async () => {
+    renderAt("/login", false, { github: false, google: true });
+    expect(await screen.findByRole("link", { name: /sign in with google/i })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /github/i })).toBeNull();
+    expect(screen.getByText(/only google accounts the owner has allowed/i)).toBeInTheDocument();
+  });
+
+  it("falls back to GitHub when the server can't say", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    render(<MemoryRouter initialEntries={["/login"]}><LoginPage /></MemoryRouter>);
+    expect(await screen.findByRole("link", { name: /sign in with github/i })).toBeInTheDocument();
   });
 
   it("shows errors as alerts", () => {
@@ -69,11 +82,11 @@ describe("loginNote", () => {
     }));
   }
 
-  it("never offers to remember the device, even in the installed app", () => {
+  it("never offers to remember the device, even in the installed app", async () => {
     stubStandalone(true);
     renderAt("/login");
-    expect(screen.queryByRole("checkbox")).toBeNull();
-    expect(screen.getByRole("link", { name: /sign in with github/i }))
+    expect(await screen.findByRole("link", { name: /sign in with github/i }))
       .toHaveAttribute("href", "/admin/login/github");
+    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 });

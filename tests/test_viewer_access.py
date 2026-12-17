@@ -82,7 +82,7 @@ def headers(client):
 
 
 def test_viewer_signs_in_with_google(client, google):
-    assert client.get("/admin/api/sign-in").json() == {"google": True}
+    assert client.get("/admin/api/sign-in").json() == {"github": True, "google": True}
     r = sign_in(client)
     assert r.status_code == 303 and r.headers["location"] == "/admin"
     cookie = next(h for h in r.headers.get_list("set-cookie") if h.startswith(SESSION_COOKIE))
@@ -169,11 +169,12 @@ def test_viewer_can_log_out(client):
 
 
 def test_removing_the_address_ends_open_sessions(engine):
-    raw, _ = SessionStore(engine, lambda: NOW, frozenset({VIEWER})).create(viewer=VIEWER)
+    raw, _ = SessionStore(engine, lambda: NOW, frozenset({VIEWER})).create(
+        google_email=VIEWER)
     assert SessionStore(engine, lambda: NOW, frozenset({VIEWER})).lookup(raw).role == "viewer"
     assert SessionStore(engine, lambda: NOW).lookup(raw) is None
     with pytest.raises(ValueError):
-        SessionStore(engine, lambda: NOW).create(viewer=VIEWER)
+        SessionStore(engine, lambda: NOW).create(google_email=VIEWER)
 
 
 @pytest.mark.parametrize("role", [None, "", "admin"])
@@ -191,6 +192,66 @@ def test_google_sign_in_is_off_without_viewers(viewer_env, google):
                      push_sender=object(), push_executor=InlineExecutor(),
                      executor=InlineExecutor())
     client = TestClient(app, base_url="https://testserver", follow_redirects=False)
-    assert client.get("/admin/api/sign-in").json() == {"google": False}
+    assert client.get("/admin/api/sign-in").json() == {"github": True, "google": False}
     assert "accounts.google.com" not in client.get("/admin/login/google").headers.get(
         "location", "")
+
+
+OWNER = "owner@example.com"
+
+
+@pytest.fixture
+def google_owner(viewer_env, google):
+    """The app with the owner on Google as well."""
+    s = load_settings({**viewer_env, "OWNER_GOOGLE_EMAIL": " Owner@Example.com "})
+    app = create_app(s, gateway=FakeGateway(), github=FakeGitHub(), google=google,
+                     push_sender=object(), push_executor=InlineExecutor(),
+                     executor=InlineExecutor(), clock=lambda: NOW)
+    return TestClient(app, base_url="https://testserver", follow_redirects=False)
+
+
+def test_owner_signs_in_with_google_with_full_access(google_owner, google):
+    client = google_owner
+    assert client.get("/admin/api/sign-in").json() == {"github": False, "google": True}
+    google.email = OWNER
+    assert sign_in(client).headers["location"] == "/admin"
+    assert client.get("/admin/api/session").json()["role"] == "owner"
+    assert client.get("/admin/api/settings").status_code == 200
+
+
+def test_viewers_stay_viewers_and_strangers_stay_out(google_owner, google):
+    client = google_owner
+    google.email = "someone@example.com"
+    assert sign_in(client).headers["location"] == "/admin/login?error=not_allowed"
+    google.email = VIEWER
+    sign_in(client)
+    assert client.get("/admin/api/session").json()["role"] == "viewer"
+    assert client.get("/admin/api/settings").json() == {"error": "owner_only"}
+
+
+def test_github_web_sign_in_is_off_once_the_owner_uses_google(google_owner):
+    client = google_owner
+    assert client.get("/admin/login/github").headers["location"] == "/admin/login"
+    r = client.get("/admin/callback", params={"code": "abc", "state": start(client)})
+    assert r.headers["location"] == "/admin/login?error=failed"
+    assert client.get("/admin/api/session").status_code == 401
+
+
+def test_changing_the_owner_account_ends_its_sessions(engine):
+    def store(owner_email="", viewers=()):
+        return SessionStore(engine, lambda: NOW, frozenset(viewers), owner_email)
+    github, _ = store().create()
+    by_google, session = store(OWNER).create(google_email=OWNER)
+    assert session.is_owner and store(OWNER).lookup(by_google).is_owner
+    assert store(OWNER).lookup(github) is None  # GitHub sign-ins end when Google takes over
+    # Demoting the owner's address to viewer must not leave a full-access session behind.
+    assert store("new@example.com", [OWNER]).lookup(by_google) is None
+    raw, _ = store(OWNER).create(google_email=OWNER)
+    assert store().lookup(raw) is None
+    with pytest.raises(ValueError):
+        store(OWNER).create()
+
+
+@pytest.mark.parametrize("owner_email", ["", OWNER])
+def test_a_blank_google_address_is_nobody(engine, owner_email):
+    assert SessionStore(engine, lambda: NOW, frozenset({VIEWER}), owner_email).role_for("") is None

@@ -61,6 +61,7 @@ class Settings:
     vapid_public_key: str = ""
     vapid_private_key: str = ""
     vapid_subject: str = ""
+    owner_google_email: str = ""  # set: the owner uses Google, not GitHub, for the web app
     viewer_emails: frozenset[str] = frozenset()  # Google accounts that may look, not change
 
     @property
@@ -185,9 +186,12 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
                         if e.strip())
     if not all(EMAIL_RE.fullmatch(e) for e in viewers):
         raise ConfigError("VIEWER_GOOGLE_EMAILS must be email addresses separated by commas")
-    if viewers and not google_id:
-        raise ConfigError(
-            "VIEWER_GOOGLE_EMAILS needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET")
+    owner_email = env.get("OWNER_GOOGLE_EMAIL", "").strip().lower()
+    if owner_email and not EMAIL_RE.fullmatch(owner_email):
+        raise ConfigError("OWNER_GOOGLE_EMAIL must be one email address")
+    for name, value in (("OWNER_GOOGLE_EMAIL", owner_email), ("VIEWER_GOOGLE_EMAILS", viewers)):
+        if value and not google_id:
+            raise ConfigError(f"{name} needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET")
 
     vapid = {k: env.get(k, "").strip() for k in VAPID_KEYS}
     if any(vapid.values()) and not all(vapid.values()):
@@ -219,5 +223,6 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         vapid_public_key=vapid["VAPID_PUBLIC_KEY"].rstrip("="),
         vapid_private_key=vapid["VAPID_PRIVATE_KEY"],
         vapid_subject=vapid["VAPID_SUBJECT"],
+        owner_google_email=owner_email,
         viewer_emails=viewers,
     )

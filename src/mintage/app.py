@@ -135,7 +135,8 @@ def create_app(settings: Settings, *, gateway=None, github=None, google=None, pu
     executor = executor or ThreadPoolExecutor(max_workers=1, thread_name_prefix="mintage-sync")
     sync = SyncEngine(engine, gateway, cipher, clock)
 
-    sessions = SessionStore(engine, clock, settings.viewer_emails)
+    sessions = SessionStore(engine, clock, settings.viewer_emails,
+                            settings.owner_google_email)
     push = None
     if settings.push_enabled:
         sender = push_sender or WebPushSender(settings.vapid_private_key, settings.vapid_subject)

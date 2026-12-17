@@ -55,7 +55,7 @@ The container's port is published on `127.0.0.1` only. The compose file sets `FO
 
 ## Link banks
 
-Open `BASE_URL/admin` (visiting the bare host `BASE_URL/` redirects there), choose **Sign in with GitHub** on the sign-in page, open **Settings → Banks** (`/admin/settings/banks`) and choose **Add bank**. Complete Plaid Link and tick Investments if the institution holds brokerage accounts you want included. Tick every account you want in Plaid's account picker: one bank login is one Item, however many accounts it holds, and an account skipped now can only be added later by re-linking. Data syncs right after linking; see [How fresh is the data](#how-fresh-is-the-data).
+Open `BASE_URL/admin` (visiting the bare host `BASE_URL/` redirects there), sign in, open **Settings → Banks** (`/admin/settings/banks`) and choose **Add bank**. Complete Plaid Link and tick Investments if the institution holds brokerage accounts you want included. Tick every account you want in Plaid's account picker: one bank login is one Item, however many accounts it holds, and an account skipped now can only be added later by re-linking. Data syncs right after linking; see [How fresh is the data](#how-fresh-is-the-data).
 
 ## Connect Claude
 
@@ -64,7 +64,7 @@ Open `BASE_URL/admin` (visiting the bare host `BASE_URL/` redirects there), choo
 
 ## View-only access (optional)
 
-Let someone else, such as a partner, look at your finances in the web app without being able to change anything. They sign in with Google; you keep signing in with GitHub.
+Let someone else, such as a partner, look at your finances in the web app without being able to change anything. They sign in with Google; you sign in with GitHub, or [with Google too](#owner-sign-in-with-google-optional).
 
 1. Create a Google OAuth client as in [Gmail](#gmail-optional), steps 1 to 4 (viewers alone don't need the Gmail API or its scope). One client serves both.
 2. Add a second authorized redirect URI to it: `BASE_URL/admin/login/google/callback`.
@@ -80,6 +80,14 @@ Let someone else, such as a partner, look at your finances in the web app withou
 | Claude connector and the Gmail tools | Yes | No |
 
 The server enforces this: every admin route is owner-only unless it explicitly allows viewers. Google is asked only for the person's identity and address (never their mail), the address must be verified by Google, and Mintage keeps no Google token for them. Viewers get the same session limits as the owner (30 minutes idle, 8 hours at most). To remove someone, delete their address and recreate the container; the list is checked on every request, so a session they still have open ends too.
+
+## Owner sign-in with Google (optional)
+
+To use Google yourself in the web app, set `OWNER_GOOGLE_EMAIL` to your address (the Google client and redirect URI are the same as for [view-only access](#view-only-access-optional)) and recreate the container. The sign-in page then shows only the Google button, GitHub sign-in to the web app is off, and sessions opened with GitHub end.
+
+- **Claude's connector still signs in with GitHub**, so the GitHub settings stay required. This is deliberate: removing a Gmail connection cancels everything Google has granted Mintage for that account, which would disconnect Claude if it used the same one.
+- **That Google account now has full access**, so protect it with strong 2-step verification.
+- **Locked out of Google?** Remove the line and recreate the container: GitHub sign-in comes back.
 
 ## Gmail (optional)
 

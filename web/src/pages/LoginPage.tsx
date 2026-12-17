@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 /** Where the GitHub sign-in starts (server route; it sets the PKCE/state cookie and redirects). */
 export const GITHUB_START = "/admin/login/github";
 
-/** Where a viewer's Google sign-in starts; offered only when the server allows viewers. */
+/** Where Google sign-in starts: viewers, and the owner once the server is set up for it. */
 export const GOOGLE_START = "/admin/login/google";
 
 type Note = { text: string; tone: "info" | "error" };
@@ -50,11 +50,16 @@ function GoogleMark() {
   );
 }
 
+function whoCanSignIn({ github, google }: { github: boolean; google: boolean }): string {
+  if (github && google) return "GitHub is for the owner. Google is for people the owner has given view-only access.";
+  return google ? "Only Google accounts the owner has allowed can sign in." : "Only the owner's GitHub account can sign in.";
+}
+
 export function LoginPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const note = loginNote(params);
-  const [google, setGoogle] = useState(false);
+  const [ways, setWays] = useState<{ github: boolean; google: boolean } | null>(null);
 
   // Already signed in (e.g. an old bookmark): go straight to the Overview. Plain fetch, not the
   // api client, whose 401 handling would send us back here.
@@ -64,9 +69,9 @@ export function LoginPage() {
       .then((r) => { if (live && r.ok) navigate("/dashboard", { replace: true }); })
       .catch(() => undefined);
     fetch("/admin/api/sign-in", { credentials: "same-origin" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((body) => { if (live) setGoogle(body?.google === true); })
-      .catch(() => undefined);
+      .then((r) => r.json())
+      .then((b) => { if (live) setWays({ github: b.github !== false, google: b.google === true }); })
+      .catch(() => { if (live) setWays({ github: true, google: false }); });
     return () => { live = false; };
   }, [navigate]);
 
@@ -88,26 +93,26 @@ export function LoginPage() {
           </p>
         )}
 
-
-        <Button asChild size="lg" className="mt-8 w-full gap-2.5 text-[0.95rem]">
-          <a href={GITHUB_START}>
-            <GitHubMark />
-            Sign in with GitHub
-          </a>
-        </Button>
-        {google && (
-          <Button asChild size="lg" variant="outline" className="mt-3 w-full gap-2.5 text-[0.95rem]">
-            <a href={GOOGLE_START}>
-              <GoogleMark />
-              Sign in with Google
-            </a>
-          </Button>
-        )}
-        <p className="mt-4 text-sm text-muted-ink">
-          {google
-            ? "GitHub is for the owner. Google is for people the owner has given view-only access."
-            : "Only the owner's GitHub account can sign in."}
-        </p>
+        {/* Empty until the server says which buttons apply; the height is kept so nothing jumps. */}
+        <div className="mt-8 flex min-h-20 flex-col gap-3">
+          {ways?.github && (
+            <Button asChild size="lg" className="w-full gap-2.5 text-[0.95rem]">
+              <a href={GITHUB_START}>
+                <GitHubMark />
+                Sign in with GitHub
+              </a>
+            </Button>
+          )}
+          {ways?.google && (
+            <Button asChild size="lg" variant="outline" className="w-full gap-2.5 text-[0.95rem]">
+              <a href={GOOGLE_START}>
+                <GoogleMark />
+                Sign in with Google
+              </a>
+            </Button>
+          )}
+          {ways && <p className="mt-1 text-sm text-muted-ink">{whoCanSignIn(ways)}</p>}
+        </div>
       </div>
     </main>
   );

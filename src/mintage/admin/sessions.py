@@ -4,7 +4,7 @@ Every session lasts 30 minutes idle / 8 hours, the installed app's too. Push not
 not depend on a session: they keep arriving after it ends (see notify_repo).
 
 A session belongs to the owner or to a viewer, who may only look at the finance pages (see
-api_guard). A viewer's session works only while their address is on the allowlist."""
+api_guard). A session works only while the settings still let its account in (role_for)."""
 
 from __future__ import annotations
 
@@ -85,17 +85,27 @@ def _delete_sessions(conn: Connection, where) -> int:
 
 class SessionStore:
     def __init__(self, engine: Engine, clock: Callable[[], datetime] = utcnow,
-                 viewers: frozenset[str] = frozenset()) -> None:
+                 viewers: frozenset[str] = frozenset(), owner_email: str = "") -> None:
         self._engine = engine
         self._clock = clock
         self._viewers = viewers
+        self._owner_email = owner_email
+
+    def role_for(self, google_email: str | None) -> str | None:
+        """What this Google account (None: the owner's GitHub account) may be, or None. The
+        owner uses one or the other: GitHub only while no owner address is set."""
+        if google_email is None:
+            return None if self._owner_email else OWNER
+        if google_email and google_email == self._owner_email:
+            return OWNER
+        return VIEWER if google_email in self._viewers else None
 
     def create(self, *, device: str | None = None,
-               viewer: str | None = None) -> tuple[str, AdminSession]:
-        """The owner's session, or that of the viewer with this allowlisted address."""
-        if viewer is not None and viewer not in self._viewers:
-            raise ValueError("not an allowed viewer")
-        role = OWNER if viewer is None else VIEWER
+               google_email: str | None = None) -> tuple[str, AdminSession]:
+        """A session for an account role_for lets in; None means the owner's GitHub account."""
+        role = self.role_for(google_email)
+        if role is None:
+            raise ValueError("this account may not sign in")
         raw = secrets.token_urlsafe(32)
         now = self._clock()
         with self._engine.begin() as conn:
@@ -104,7 +114,8 @@ class SessionStore:
             conn.execute(admin_sessions.insert().values(
                 id_hash=session.id_hash, csrf_token=session.csrf_token, created_at=iso(now),
                 last_seen_at=iso(now), expires_at=iso(now + ABSOLUTE_TTL), id=session.id,
-                remembered=False, device_name=device, role=role, viewer_email=viewer))
+                remembered=False, device_name=device, role=role,
+                google_email=google_email))
         return raw, session
 
     def lookup(self, raw: str | None) -> AdminSession | None:
@@ -125,7 +136,7 @@ class SessionStore:
             return AdminSession(row.id_hash, row.csrf_token, row.id, row.role)
 
     def _allowed(self, row) -> bool:
-        return row.role == OWNER or (row.role == VIEWER and row.viewer_email in self._viewers)
+        return row.role is not None and row.role == self.role_for(row.google_email)
 
     def destroy(self, raw: str | None) -> None:
         """Logout. Push devices stay: notifications are turned off in Settings → Notifications."""

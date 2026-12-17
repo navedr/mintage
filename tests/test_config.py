@@ -144,3 +144,14 @@ def test_viewer_emails(env):
         load_settings({**env, "VIEWER_GOOGLE_EMAILS": "pat@example.com"})
     with pytest.raises(ConfigError, match="separated by commas"):
         load_settings({**env, **google, "VIEWER_GOOGLE_EMAILS": "pat@example.com sam@x.org"})
+
+
+def test_owner_google_email(env):
+    assert load_settings(env).owner_google_email == ""
+    google = {"GOOGLE_CLIENT_ID": "g", "GOOGLE_CLIENT_SECRET": "s"}
+    s = load_settings({**env, **google, "OWNER_GOOGLE_EMAIL": " Me@Example.com "})
+    assert s.owner_google_email == "me@example.com"
+    with pytest.raises(ConfigError, match="OWNER_GOOGLE_EMAIL needs GOOGLE_CLIENT_ID"):
+        load_settings({**env, "OWNER_GOOGLE_EMAIL": "me@example.com"})
+    with pytest.raises(ConfigError, match="one email address"):
+        load_settings({**env, **google, "OWNER_GOOGLE_EMAIL": "me@example.com,you@example.com"})
