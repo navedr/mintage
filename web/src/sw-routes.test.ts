@@ -17,7 +17,7 @@ describe("routeFor", () => {
   it.each([
     "/admin/api/overview", "/admin/api/alerts?include_dismissed=1", "/admin/api",
     "/admin/login", "/admin/login/github?remember=1", "/admin/callback?code=x&state=y",
-    "/admin/google/callback", "/admin/manifest.webmanifest", "/admin/sw.js",
+    "/admin/login/google/callback?code=x", "/admin/google/callback", "/admin/manifest.webmanifest", "/admin/sw.js",
     "/mcp", "/mcp/x", "/auth/callback", "/admin/assets/../api/overview",
   ])("never caches %s", (path) => {
     expect(route(path, "navigate")).toBe("network");

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import time
@@ -33,6 +34,7 @@ REQUIRED = (
     "TOKEN_ENCRYPTION_KEY",
     "JWT_SIGNING_KEY",
 )
+EMAIL_RE = re.compile(r"[^@\s,]+@[^@\s,]+\.[^@\s,]+")
 VAPID_KEYS = ("VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT")
 
 
@@ -59,6 +61,7 @@ class Settings:
     vapid_public_key: str = ""
     vapid_private_key: str = ""
     vapid_subject: str = ""
+    viewer_emails: frozenset[str] = frozenset()  # Google accounts that may look, not change
 
     @property
     def push_enabled(self) -> bool:
@@ -71,6 +74,10 @@ class Settings:
     @property
     def google_redirect_uri(self) -> str:
         return f"{self.base_url}/admin/google/callback"
+
+    @property
+    def google_login_redirect_uri(self) -> str:
+        return f"{self.base_url}/admin/login/google/callback"
 
     @property
     def webhook_url(self) -> str:
@@ -174,6 +181,14 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     if bool(google_id) != bool(google_secret):
         raise ConfigError("Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither")
 
+    viewers = frozenset(e.strip().lower() for e in env.get("VIEWER_GOOGLE_EMAILS", "").split(",")
+                        if e.strip())
+    if not all(EMAIL_RE.fullmatch(e) for e in viewers):
+        raise ConfigError("VIEWER_GOOGLE_EMAILS must be email addresses separated by commas")
+    if viewers and not google_id:
+        raise ConfigError(
+            "VIEWER_GOOGLE_EMAILS needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET")
+
     vapid = {k: env.get(k, "").strip() for k in VAPID_KEYS}
     if any(vapid.values()) and not all(vapid.values()):
         raise ConfigError(
@@ -204,4 +219,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         vapid_public_key=vapid["VAPID_PUBLIC_KEY"].rstrip("="),
         vapid_private_key=vapid["VAPID_PRIVATE_KEY"],
         vapid_subject=vapid["VAPID_SUBJECT"],
+        viewer_emails=viewers,
     )

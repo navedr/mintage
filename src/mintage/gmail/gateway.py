@@ -100,14 +100,30 @@ class GoogleGateway:
             "code_challenge": code_challenge, "code_challenge_method": "S256",
         })
 
+    def login_url(self, *, state: str, code_challenge: str, redirect_uri: str) -> str:
+        """Viewer sign-in: who they are and their address, once. No mail, no offline access."""
+        return AUTH_URL + "?" + urlencode({
+            "client_id": self._id, "redirect_uri": redirect_uri, "response_type": "code",
+            "scope": "openid email", "prompt": "select_account",
+            "include_granted_scopes": "false", "state": state,
+            "code_challenge": code_challenge, "code_challenge_method": "S256",
+        })
+
+    def login_email(self, *, code: str, code_verifier: str, redirect_uri: str) -> str:
+        """The verified address of whoever signed in. The access token is used once, here."""
+        return self.userinfo_email(
+            self._exchange(code, code_verifier, redirect_uri, "access_token")["access_token"])
+
     def exchange_code(self, *, code: str, code_verifier: str, redirect_uri: str) -> dict:
+        return self._exchange(code, code_verifier, redirect_uri, "access_token", "refresh_token")
+
+    def _exchange(self, code: str, code_verifier: str, redirect_uri: str, *needed: str) -> dict:
         resp = self._send("token_exchange", "POST", TOKEN_URL, data={
             "client_id": self._id, "client_secret": self._secret, "code": code,
             "code_verifier": code_verifier, "redirect_uri": redirect_uri,
             "grant_type": "authorization_code"})
         data = _json(resp)
-        if resp.status_code != 200 or not data.get("access_token") or not data.get(
-                "refresh_token"):
+        if resp.status_code != 200 or not all(data.get(k) for k in needed):
             raise GoogleError(_error_code(data, resp.status_code), resp.status_code)
         return data
 

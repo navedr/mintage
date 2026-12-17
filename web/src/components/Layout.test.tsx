@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { describe, expect, it, vi } from "vitest";
+import { SESSION_KEY } from "@/hooks/useAdmin";
+import type { Role } from "@/lib/types";
 import { Layout, PageHeader } from "./Layout";
 
 function Broken(): never {
@@ -11,8 +13,9 @@ function Broken(): never {
 
 let client = new QueryClient();
 
-function renderAt(url: string) {
+function renderAt(url: string, role: Role = "owner") {
   client = new QueryClient();
+  client.setQueryData(SESSION_KEY, { csrf: "t", role });
   render(
     <QueryClientProvider client={client}><MemoryRouter initialEntries={[url]}>
       <Routes>
@@ -52,6 +55,16 @@ describe("Layout sidebar", () => {
     expect(within(side).getByText("Settings", { selector: "p" })).toBeInTheDocument();
     expect(within(side).getByRole("list", { name: "Settings" })).toBeInTheDocument();
     expect(within(side).queryByRole("heading")).not.toBeInTheDocument();
+  });
+
+  it("shows a viewer the finance pages only", async () => {
+    renderAt("/dashboard", "viewer");
+    expect(linkPairs(screen.getByRole("navigation", { name: "Sidebar" }))).toEqual(MAIN);
+    await userEvent.click(screen.getByRole("button", { name: "Menu" }));
+    const drawer = screen.getByRole("dialog", { name: "Menu" });
+    expect(linkPairs(drawer)).toEqual(MAIN);
+    expect(within(drawer).queryByText("Settings")).not.toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: "Log out" })).toBeInTheDocument();
   });
 
   it("has no phone tab strip or settings sub-menu any more", () => {

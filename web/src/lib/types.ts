@@ -32,6 +32,7 @@ export interface SyncRun {
   error_code: string | null;
 }
 
+/** A viewer gets only items and accounts (and no runs); the rest is for the settings pages. */
 export interface Overview {
   plaid_env: string;
   slots_used: number;
@@ -356,7 +357,9 @@ export type AlertThresholds = {
 };
 export type AlertThresholdsPayload = AlertThresholds & { defaults: AlertThresholds };
 
-export type SessionInfo = { csrf: string };
+/** "viewer" signed in with Google and may only look at the finance pages. */
+export type Role = "owner" | "viewer";
+export type SessionInfo = { csrf: string; role: Role };
 
 export type PushSubscriptionBody = {
   endpoint: string;

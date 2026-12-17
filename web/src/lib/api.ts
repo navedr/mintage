@@ -129,6 +129,7 @@ const PLAID_FALLBACK = "Something went wrong at Plaid. Try again in a minute.";
 export const ERROR_TEXT: Record<string, string> = {
   item_cap_reached: "All Plaid connections are used. Use Fix connection on an existing bank instead.",
   name_mismatch: "The name you typed didn't match. Nothing was removed.",
+  owner_only: "Only the owner can do that.",
   forbidden: "Your session changed. Reload the page and try again.",
   unauthenticated: "You're signed out. Sign in again to continue.",
   unknown_item: "That bank is no longer linked. Reload the page to see the current list.",

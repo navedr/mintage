@@ -1,6 +1,6 @@
 # Mintage
 
-Mintage is a self-hosted, read-only server that gives Claude access to your own bank, card and investment data. It pulls data from Plaid, stores it in a local SQLite database, and exposes it over MCP (the Model Context Protocol). It is built for a single user: one GitHub account is allowed in, and nobody else can sign in. It works as a custom connector in claude.ai and as an MCP server in Claude Code. Linked banks show their logos, from Plaid institution metadata or, when Plaid has none, the bank's own site icon. Optionally, it also lets Claude search and read your Gmail, read-only.
+Mintage is a self-hosted, read-only server that gives Claude access to your own bank, card and investment data. It pulls data from Plaid, stores it in a local SQLite database, and exposes it over MCP (the Model Context Protocol). It is built for a single owner: one GitHub account has full access. The owner can also give chosen Google accounts a [view-only sign-in](#view-only-access-optional) to the web app; nobody else can sign in. It works as a custom connector in claude.ai and as an MCP server in Claude Code. Linked banks show their logos, from Plaid institution metadata or, when Plaid has none, the bank's own site icon. Optionally, it also lets Claude search and read your Gmail, read-only.
 
 
 ## What you get
@@ -26,7 +26,7 @@ Mintage is a self-hosted, read-only server that gives Claude access to your own 
 - **Tokens encrypted at rest.** Plaid access tokens are encrypted with Fernet (`TOKEN_ENCRYPTION_KEY`) before they are written to the database.
 - **One person.** Sign-in is GitHub OAuth, restricted to a single numeric GitHub user ID (`ALLOWED_GITHUB_USER_ID`).
 - **Admin hardening.** The admin UI uses a session cookie plus CSRF protection. Plaid webhook signatures are verified before a webhook is acted on.
-- **What leaves the server.** Mintage talks to Plaid (bank data), GitHub (sign-in), Google (Gmail API and sign-in, only when email is enabled), the push service of each phone or browser you enable notifications on (Apple, Google, Mozilla or Microsoft; only when push is enabled; messages are end-to-end encrypted to the device) and, once per bank every 30 days, the bank's public website to fetch its icon when Plaid has no logo (HTTPS only, public addresses only, size- and time-limited). Nothing else is sent anywhere; no analytics.
+- **What leaves the server.** Mintage talks to Plaid (bank data), GitHub (sign-in), Google (Gmail API and sign-in, only when email or view-only access is enabled), the push service of each phone or browser you enable notifications on (Apple, Google, Mozilla or Microsoft; only when push is enabled; messages are end-to-end encrypted to the device) and, once per bank every 30 days, the bank's public website to fetch its icon when Plaid has no logo (HTTPS only, public addresses only, size- and time-limited). Nothing else is sent anywhere; no analytics.
 - **What is stored where.** Everything lives in `DATA_DIR` (`./data` in the compose example): accounts, balances, transactions, holdings and investment transactions, plus the encrypted Plaid tokens. Bank credentials never reach Mintage; they are entered only in Plaid Link. For Gmail, only an encrypted refresh token per account is stored; no mail is stored. For notifications: each device's push subscription (its keys encrypted with `TOKEN_ENCRYPTION_KEY`) and the keys of notifications already sent, never their text. Secrets live in your `.env`.
 - **Nothing financial on the phone.** The installed app caches only Mintage's own code (scripts, styles, fonts, the page shell). API responses, sign-in pages and MCP traffic always go to the server, so no balances or transactions are stored on the device.
 
@@ -61,6 +61,25 @@ Open `BASE_URL/admin` (visiting the bare host `BASE_URL/` redirects there), choo
 
 - **claude.ai:** Settings, Connectors, Add custom connector. Use the URL `BASE_URL/mcp`, sign in with GitHub, and approve the consent screen.
 - **Claude Code:** `claude mcp add --transport http mintage BASE_URL/mcp`
+
+## View-only access (optional)
+
+Let someone else, such as a partner, look at your finances in the web app without being able to change anything. They sign in with Google; you keep signing in with GitHub.
+
+1. Create a Google OAuth client as in [Gmail](#gmail-optional), steps 1 to 4 (viewers alone don't need the Gmail API or its scope). One client serves both.
+2. Add a second authorized redirect URI to it: `BASE_URL/admin/login/google/callback`.
+3. In `.env`, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, plus `VIEWER_GOOGLE_EMAILS` with their Google addresses, separated by commas. Recreate the container: `docker compose up -d`.
+
+| | Owner | Viewer |
+| --- | --- | --- |
+| Overview, Spending, Recurring, Investments, Transactions and merchant pages | Yes | Yes, read only |
+| Accounts the owner has hidden | In Settings | Never |
+| Dismiss a "Worth a look" item | Yes | No |
+| Settings (banks, accounts, email, notifications, sync history, rules) | Yes | No |
+| Push notifications | Yes | No |
+| Claude connector and the Gmail tools | Yes | No |
+
+The server enforces this: every admin route is owner-only unless it explicitly allows viewers. Google is asked only for the person's identity and address (never their mail), the address must be verified by Google, and Mintage keeps no Google token for them. Viewers get the same session limits as the owner (30 minutes idle, 8 hours at most). To remove someone, delete their address and recreate the container; the list is checked on every request, so a session they still have open ends too.
 
 ## Gmail (optional)
 

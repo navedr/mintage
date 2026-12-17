@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { toast } from "sonner";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "@/lib/api";
 import type { Alert, Alerts } from "@/lib/types";
 import { WorthALookPanel } from "./WorthALookPanel";
@@ -27,9 +27,21 @@ function renderPanel(data: Alerts) {
   return list;
 }
 
+beforeEach(() => {
+  vi.spyOn(apiModule.api, "session").mockResolvedValue({ csrf: "t", role: "owner" });
+});
+
 afterEach(() => vi.restoreAllMocks());
 
 describe("WorthALookPanel", () => {
+  it("gives a viewer no way to dismiss an alert", async () => {
+    vi.spyOn(apiModule.api, "session").mockResolvedValue({ csrf: "t", role: "viewer" });
+    renderPanel({ items: [alert(0)], dismissed_count: 0 });
+    expect(await screen.findByRole("link", { name: "Shop 0" })).toBeInTheDocument();
+    await waitFor(() => expect(apiModule.api.session).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: /Looks fine/ })).not.toBeInTheDocument();
+  });
+
   it("lists up to five alerts with a link to all of them", async () => {
     renderPanel({ items: Array.from({ length: 7 }, (_, i) => alert(i)), dismissed_count: 0 });
     const panel = await screen.findByRole("region", { name: "Worth a look" });

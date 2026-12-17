@@ -44,13 +44,17 @@ def json_error(status: int, code: str) -> JSONResponse:
     return JSONResponse({"error": code}, status_code=status)
 
 
-def api_guard(deps: AdminDeps, request: Request, *, mutate: bool) -> AdminSession | JSONResponse:
-    """Session for an authorized API call, or the JSON error response to return."""
+def api_guard(deps: AdminDeps, request: Request, *, mutate: bool,
+              viewer: bool = False) -> AdminSession | JSONResponse:
+    """Session for an authorized API call, or the JSON error response to return. Owner only,
+    unless the route opts in with viewer=True."""
     session = current_session(deps, request)
     if session is None:
         # A cookie that no longer maps to a session means it timed out; the sign-in page says so.
         expired = bool(request.cookies.get(SESSION_COOKIE))
         return json_error(401, "session_expired" if expired else "unauthenticated")
+    if not (session.is_owner or viewer):
+        return json_error(403, "owner_only")
     if mutate and not csrf_ok(deps, request, session, request.headers.get("x-csrf-token")):
         return json_error(403, "forbidden")
     return session

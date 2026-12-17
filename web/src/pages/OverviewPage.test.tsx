@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "@/lib/api";
 import type { Dashboard, Overview } from "@/lib/types";
 import { OverviewPage } from "./OverviewPage";
@@ -91,6 +91,10 @@ function renderPage(ov: Overview = overview, url = "/dashboard") {
 /** Figures set their cents in a nested span, so match on the element's whole text. */
 const figure = (text: string) => (_: string, el: Element | null) =>
   el?.tagName === "DD" && el.textContent === text;
+
+beforeEach(() => {
+  vi.spyOn(apiModule.api, "session").mockResolvedValue({ csrf: "t", role: "owner" });
+});
 
 afterEach(() => {
   chart.fail = false;

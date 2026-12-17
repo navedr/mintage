@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "@/lib/api";
 import type { InvestmentFigures, Investments } from "@/lib/types";
 import { InvestmentsPage } from "./InvestmentsPage";
@@ -67,6 +67,10 @@ function renderPage(d: Investments = data, url = "/investments") {
 }
 
 const dd = (text: string) => (_: string, el: Element | null) => el?.tagName === "DD" && el.textContent === text;
+
+beforeEach(() => {
+  vi.spyOn(apiModule.api, "session").mockResolvedValue({ csrf: "t", role: "owner" });
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -181,7 +185,7 @@ describe("InvestmentsPage", () => {
       months: data.months.map((m) => ({ ...m, ...zero })), totals: zero,
     });
     expect(await screen.findByText(/No investment accounts yet/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Add a bank" })).toHaveAttribute("href", "/settings/banks");
+    expect(await screen.findByRole("link", { name: "Add a bank" })).toHaveAttribute("href", "/settings/banks");
     expect(screen.queryByRole("table", { name: "Holdings" })).toBeNull();
   });
 });

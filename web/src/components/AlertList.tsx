@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { MerchantLink } from "@/components/MerchantLink";
 import { Button } from "@/components/ui/button";
+import { useIsOwner } from "@/hooks/useAdmin";
 import { api, errorText } from "@/lib/api";
 import { money, shortDate } from "@/lib/format";
 import type { Alert, Alerts } from "@/lib/types";
@@ -36,8 +37,9 @@ export function useDismissAlert() {
   });
 }
 
-/** Alert rows: date, merchant, reason, account, amount and a "Looks fine" button. */
+/** Alert rows: date, merchant, reason, account, amount and, for the owner, a "Looks fine" button. */
 export function AlertList({ items, onDismiss }: { items: Alert[]; onDismiss: (key: string) => void }) {
+  const owner = useIsOwner();
   return (
     <ul className="divide-y border-y">
       {items.map((a) => (
@@ -52,10 +54,10 @@ export function AlertList({ items, onDismiss }: { items: Alert[]; onDismiss: (ke
             </div>
           </div>
           <span className="figures text-right whitespace-nowrap">{money(a.amount_cents, a.currency)}</span>
-          <Button variant="outline" size="sm" className="max-sm:col-span-2 max-sm:justify-self-start"
+          {owner && <Button variant="outline" size="sm" className="max-sm:col-span-2 max-sm:justify-self-start"
                   onClick={() => onDismiss(a.key)}>
             Looks fine<span className="sr-only">, {a.merchant} on {shortDate(a.date)}</span>
-          </Button>
+          </Button>}
         </li>
       ))}
     </ul>

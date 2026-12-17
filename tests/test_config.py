@@ -132,3 +132,15 @@ def test_vapid_settings_are_validated(env):
         load_settings(vapid(env, VAPID_PRIVATE_KEY="not a key!"))
     with pytest.raises(ConfigError, match="VAPID_SUBJECT"):
         load_settings(vapid(env, VAPID_SUBJECT="http://insecure.example"))
+
+
+def test_viewer_emails(env):
+    assert load_settings(env).viewer_emails == frozenset()
+    google = {"GOOGLE_CLIENT_ID": "g", "GOOGLE_CLIENT_SECRET": "s"}
+    s = load_settings({**env, **google, "VIEWER_GOOGLE_EMAILS": " Pat@Example.com, ,sam@x.org "})
+    assert s.viewer_emails == {"pat@example.com", "sam@x.org"}
+    assert s.google_login_redirect_uri == "https://testserver/admin/login/google/callback"
+    with pytest.raises(ConfigError, match="needs GOOGLE_CLIENT_ID"):
+        load_settings({**env, "VIEWER_GOOGLE_EMAILS": "pat@example.com"})
+    with pytest.raises(ConfigError, match="separated by commas"):
+        load_settings({**env, **google, "VIEWER_GOOGLE_EMAILS": "pat@example.com sam@x.org"})

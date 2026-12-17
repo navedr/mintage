@@ -41,6 +41,27 @@ def test_authorize_url_asks_for_readonly_offline_access():
     assert q["code_challenge_method"] == "S256" and q["state"] == "s"
 
 
+def test_viewer_login_asks_for_identity_only():
+    g, _, _ = make({})
+    url = urlparse(g.login_url(state="s", code_challenge="c", redirect_uri="https://x/cb"))
+    q = {k: v[0] for k, v in parse_qs(url.query).items()}
+    assert q["scope"] == "openid email" and "access_type" not in q
+    assert q["include_granted_scopes"] == "false" and q["code_challenge_method"] == "S256"
+
+
+@pytest.mark.parametrize("verified", [True, False, "true", None])
+def test_viewer_login_needs_a_verified_address_but_no_refresh_token(verified):
+    g, _, _ = make({("POST", "/token"): [(200, {"access_token": "at"})],
+                    ("GET", "/v1/userinfo"): [(200, {"email": "Pat@Example.com",
+                                                     "email_verified": verified})]})
+    args = {"code": "c", "code_verifier": "v", "redirect_uri": "https://x/cb"}
+    if verified is True:
+        assert g.login_email(**args) == "pat@example.com"
+    else:
+        with pytest.raises(gw.GoogleError):
+            g.login_email(**args)
+
+
 def test_exchange_and_refresh():
     g, google, _ = make({
         ("POST", "/token"): [(200, {"access_token": "at", "refresh_token": "rt",

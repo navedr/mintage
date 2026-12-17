@@ -3,6 +3,7 @@ import { lazy } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { Toaster } from "@/components/ui/sonner";
 import { Layout } from "@/components/Layout";
+import { OwnerRoutes } from "@/components/OwnerOnly";
 import { LoginPage } from "@/pages/LoginPage";
 
 // One chunk per page, so a visit downloads only the page it shows.
@@ -38,7 +39,7 @@ export function AppRoutes() {
         <Route path="investments" element={<InvestmentsPage />} />
         <Route path="merchants/:key" element={<MerchantPage />} />
         <Route path="transactions" element={<TransactionsPage />} />
-        <Route path="settings">
+        <Route path="settings" element={<OwnerRoutes />}>
           <Route index element={<Navigate replace to="/settings/banks" />} />
           <Route path="banks" element={<BanksPage />} />
           <Route path="accounts" element={<AccountsPage />} />

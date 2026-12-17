@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import {
   Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
+import { SettingsLink } from "@/components/OwnerOnly";
 import { LoadState, PageHeader } from "@/components/Layout";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import {
@@ -185,7 +186,7 @@ export function SpendingPage() {
   const header = (
     <PageHeader title="Spending" aside={<PeriodPicker value={period} onChange={setPeriod} />}>
       {shortDate(start)} to {shortDate(end)}. Amounts follow your{" "}
-      <Link to="/settings/rules" className={link}>spending rules</Link>; pending transactions
+      <SettingsLink to="/settings/rules" className={link}>spending rules</SettingsLink>; pending transactions
       aren&apos;t counted.
     </PageHeader>
   );

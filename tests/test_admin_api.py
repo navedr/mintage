@@ -54,7 +54,8 @@ def test_expired_session_is_reported_as_expired(ctx):
 
 def test_session_returns_csrf(ctx):
     client, _, session = ctx
-    assert client.get("/admin/api/session").json() == {"csrf": session.csrf_token}
+    assert client.get("/admin/api/session").json() == {"csrf": session.csrf_token,
+                                                        "role": "owner"}
     assert client.post("/admin/api/session/remember", headers=h(session)).status_code == 404
 
 

@@ -51,6 +51,16 @@ class FakeGoogle:
                                "redirect_uri": redirect_uri})
         return dict(self.grant)
 
+    def login_url(self, *, state, code_challenge, redirect_uri):
+        return f"https://accounts.google.com/login?state={state}&redirect_uri={redirect_uri}"
+
+    def login_email(self, *, code, code_verifier, redirect_uri):
+        if code == "bad":
+            raise GoogleError("invalid_grant", 400)
+        self.exchanged.append({"code": code, "verifier": code_verifier,
+                               "redirect_uri": redirect_uri})
+        return self.email
+
     def userinfo_email(self, access_token):
         return self.email
 

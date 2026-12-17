@@ -131,7 +131,7 @@ def test_session_without_an_id_must_sign_in_again(ctx, engine):
     from mintage.store.schema import admin_sessions
     with engine.begin() as c:  # a session row from before the id column existed
         c.execute(admin_sessions.insert().values(
-            id_hash=hash_session_id("old"), csrf_token="tok",
+            id_hash=hash_session_id("old"), csrf_token="tok", role="owner",
             created_at="2026-11-29T12:00:00+00:00",
             last_seen_at="2026-11-29T12:00:00+00:00", expires_at="2026-11-29T20:00:00+00:00"))
     client.cookies.set(SESSION_COOKIE, "old")

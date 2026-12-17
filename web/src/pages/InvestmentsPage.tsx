@@ -1,10 +1,10 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
 import { Fragment, useId, useState } from "react";
-import { Link } from "react-router";
 import {
   Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
+import { SettingsLink } from "@/components/OwnerOnly";
 import { LoadState, PageHeader } from "@/components/Layout";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import {
@@ -335,7 +335,7 @@ export function InvestmentsPage() {
         {header}
         <p className="border-t py-6 text-muted-ink">
           No investment accounts yet.{" "}
-          <Link to="/settings/banks" className="text-treasury underline underline-offset-4">Add a bank</Link>{" "}
+          <SettingsLink to="/settings/banks" className="text-treasury underline underline-offset-4">Add a bank</SettingsLink>{" "}
           with a brokerage or retirement account and its holdings appear here after the first sync.
         </p>
         <CurrencyNote others={d.other_currencies} />

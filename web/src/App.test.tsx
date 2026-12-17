@@ -35,3 +35,27 @@ describe("insights routes", () => {
     expect(screen.getByRole("navigation", { name: "Sidebar" })).toBeInTheDocument();
   });
 });
+
+describe("settings routes", () => {
+  const signedInAs = (role: "owner" | "viewer") => {
+    vi.spyOn(apiModule.api, "session").mockResolvedValue({ csrf: "t", role });
+    vi.spyOn(apiModule.api, "overview").mockReturnValue(new Promise(() => {}));
+    vi.spyOn(apiModule.api, "dashboard").mockReturnValue(new Promise(() => {}));
+    vi.spyOn(apiModule.api, "emailAccounts").mockResolvedValue({ enabled: false, accounts: [] });
+  };
+
+  it("sends a viewer to the Overview without loading the settings page", async () => {
+    signedInAs("viewer");
+    renderAt("/settings/email");
+    expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
+    expect(apiModule.api.emailAccounts).not.toHaveBeenCalled();
+    expect(screen.queryByRole("link", { name: "spending rules" })).not.toBeInTheDocument();
+    expect(screen.getByText(/follow your spending rules/)).toBeInTheDocument();
+  });
+
+  it("opens for the owner", async () => {
+    signedInAs("owner");
+    renderAt("/settings/email");
+    expect(await screen.findByRole("heading", { level: 1, name: "Email" })).toBeInTheDocument();
+  });
+});

@@ -36,28 +36,30 @@ def register_admin_api(mcp: FastMCP, deps: AdminDeps) -> None:
 
     @mcp.custom_route("/admin/api/session", methods=["GET"])
     async def session_info(request: Request):
-        guard = api_guard(deps, request, mutate=False)
+        guard = api_guard(deps, request, mutate=False, viewer=True)
         if isinstance(guard, JSONResponse):
             return guard
-        return JSONResponse({"csrf": guard.csrf_token})
+        return JSONResponse({"csrf": guard.csrf_token, "role": guard.role})
 
 
     @mcp.custom_route("/admin/api/overview", methods=["GET"])
     async def overview(request: Request):
-        guard = api_guard(deps, request, mutate=False)
+        guard = api_guard(deps, request, mutate=False, viewer=True)
         if isinstance(guard, JSONResponse):
             return guard
+        owner = guard.is_owner  # a viewer gets no hidden accounts, sync history or Plaid use
         with deps.engine.connect() as conn:
-            health = queries.item_health(conn)
-            accts = repo.list_accounts_for_admin(conn)
-            runs = repo.recent_sync_runs(conn, 20)
+            health = queries.item_health(conn, visible_only=not owner)
+            accts = [a for a in repo.list_accounts_for_admin(conn) if owner or not a["hidden"]]
+            runs = repo.recent_sync_runs(conn, 20) if owner else []
             used = repo.get_trial_items(conn)
             brand = repo.item_branding(conn)
             invest = repo.item_investments(conn)
+        # slots_used counts every bank, so it would tell a viewer that a hidden one exists.
+        plaid = {"plaid_env": deps.settings.plaid_env, "slots_used": used,
+                 "slots_cap": deps.settings.plaid_item_cap} if owner else {}
         return JSONResponse({
-            "plaid_env": deps.settings.plaid_env,
-            "slots_used": used,
-            "slots_cap": deps.settings.plaid_item_cap,
+            **plaid,
             "items": [{"id": h.item_id, "institution": h.institution, "status": h.status,
                        "error_code": h.error_code, "last_success_at": h.last_success_at,
                        "account_count": h.account_count,
@@ -192,7 +194,7 @@ def register_admin_api(mcp: FastMCP, deps: AdminDeps) -> None:
 
     @mcp.custom_route("/admin/api/logout", methods=["POST"])
     async def logout(request: Request):
-        guard = api_guard(deps, request, mutate=True)
+        guard = api_guard(deps, request, mutate=True, viewer=True)
         if isinstance(guard, JSONResponse):
             return guard
         deps.sessions.destroy(request.cookies.get(SESSION_COOKIE))

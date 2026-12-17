@@ -7,6 +7,7 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import { NavLink, Outlet, useLocation } from "react-router";
 import { ReloadBoundary } from "@/components/ReloadBoundary";
 import { useHashScroll } from "@/hooks/useHashScroll";
+import { useIsOwner } from "@/hooks/useAdmin";
 import { ThemeSwitch } from "@/components/ThemeSwitch";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -38,9 +39,10 @@ async function logout() {
   window.location.assign("/admin/login?signed_out=1");
 }
 
-/** Every page in menu order, the settings pages under a plain "Settings" label. */
+/** Every page in menu order, the settings pages (owner only) under a plain "Settings" label. */
 function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const settingsId = useId();
+  const owner = useIsOwner();
   const link = ({ isActive }: { isActive: boolean }) => cn(sideLink, isActive ? active : idle);
   return (
     <>
@@ -50,8 +52,8 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           {label}
         </NavLink>
       ))}
-      <p id={settingsId} className="mt-6 mb-1 px-3 text-sm text-muted-ink">Settings</p>
-      <ul aria-labelledby={settingsId} className="flex flex-col gap-0.5">
+      {owner && <p id={settingsId} className="mt-6 mb-1 px-3 text-sm text-muted-ink">Settings</p>}
+      {owner && <ul aria-labelledby={settingsId} className="flex flex-col gap-0.5">
         {SETTINGS_LINKS.map(({ to, label, icon: Icon }) => (
           <li key={to}>
             <NavLink to={to} className={({ isActive }) => cn(link({ isActive }), "pl-5")}
@@ -61,7 +63,7 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             </NavLink>
           </li>
         ))}
-      </ul>
+      </ul>}
     </>
   );
 }

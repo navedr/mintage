@@ -121,6 +121,8 @@ admin_sessions = Table(
     Column("id", Integer),  # surrogate id for the devices API; NULL on rows from before
     Column("remembered", Boolean),  # unused: "Remember this device" is gone; kept for old DBs
     Column("device_name", String),  # e.g. "iPhone · Safari", never the raw User-Agent
+    Column("role", String),  # "owner" or "viewer"; NULL (from before roles) is not accepted
+    Column("viewer_email", String),  # viewers only: checked against the allowlist on every use
 )
 
 meta = Table(

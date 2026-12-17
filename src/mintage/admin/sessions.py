@@ -1,7 +1,10 @@
 """Admin browser sessions. Only SHA-256 hashes of session IDs are stored.
 
 Every session lasts 30 minutes idle / 8 hours, the installed app's too. Push notifications do
-not depend on a session: they keep arriving after it ends (see notify_repo)."""
+not depend on a session: they keep arriving after it ends (see notify_repo).
+
+A session belongs to the owner or to a viewer, who may only look at the finance pages (see
+api_guard). A viewer's session works only while their address is on the allowlist."""
 
 from __future__ import annotations
 
@@ -21,6 +24,8 @@ SESSION_COOKIE = "__Host-mintage_admin"
 LOGIN_COOKIE = "__Host-mintage_login"
 ABSOLUTE_TTL = timedelta(hours=8)
 IDLE_TTL = timedelta(minutes=30)
+OWNER = "owner"
+VIEWER = "viewer"
 SESSION_ID_KEY = "admin_session_id"  # monotonic counter in `meta`; ids are never reused
 
 # First match wins. Android before Linux (Android user agents also say Linux).
@@ -36,6 +41,11 @@ class AdminSession:
     id_hash: str
     csrf_token: str
     id: int | None = None
+    role: str = VIEWER  # the lesser role unless stated
+
+    @property
+    def is_owner(self) -> bool:
+        return self.role == OWNER
 
 
 def hash_session_id(raw: str) -> str:
@@ -74,20 +84,27 @@ def _delete_sessions(conn: Connection, where) -> int:
 
 
 class SessionStore:
-    def __init__(self, engine: Engine, clock: Callable[[], datetime] = utcnow) -> None:
+    def __init__(self, engine: Engine, clock: Callable[[], datetime] = utcnow,
+                 viewers: frozenset[str] = frozenset()) -> None:
         self._engine = engine
         self._clock = clock
+        self._viewers = viewers
 
-    def create(self, *, device: str | None = None) -> tuple[str, AdminSession]:
+    def create(self, *, device: str | None = None,
+               viewer: str | None = None) -> tuple[str, AdminSession]:
+        """The owner's session, or that of the viewer with this allowlisted address."""
+        if viewer is not None and viewer not in self._viewers:
+            raise ValueError("not an allowed viewer")
+        role = OWNER if viewer is None else VIEWER
         raw = secrets.token_urlsafe(32)
         now = self._clock()
         with self._engine.begin() as conn:
             session = AdminSession(hash_session_id(raw), secrets.token_urlsafe(32),
-                                   _next_session_id(conn))
+                                   _next_session_id(conn), role)
             conn.execute(admin_sessions.insert().values(
                 id_hash=session.id_hash, csrf_token=session.csrf_token, created_at=iso(now),
                 last_seen_at=iso(now), expires_at=iso(now + ABSOLUTE_TTL), id=session.id,
-                remembered=False, device_name=device))
+                remembered=False, device_name=device, role=role, viewer_email=viewer))
         return raw, session
 
     def lookup(self, raw: str | None) -> AdminSession | None:
@@ -100,12 +117,15 @@ class SessionStore:
                 select(admin_sessions).where(admin_sessions.c.id_hash == id_hash)).first()
             if row is None:
                 return None
-            if _expired(row, now):
+            if _expired(row, now) or not self._allowed(row):
                 _delete_sessions(conn, admin_sessions.c.id_hash == id_hash)
                 return None
             conn.execute(update(admin_sessions).where(admin_sessions.c.id_hash == id_hash)
                          .values(last_seen_at=iso(now)))
-            return AdminSession(row.id_hash, row.csrf_token, row.id)
+            return AdminSession(row.id_hash, row.csrf_token, row.id, row.role)
+
+    def _allowed(self, row) -> bool:
+        return row.role == OWNER or (row.role == VIEWER and row.viewer_email in self._viewers)
 
     def destroy(self, raw: str | None) -> None:
         """Logout. Push devices stay: notifications are turned off in Settings → Notifications."""

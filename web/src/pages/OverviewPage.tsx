@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense } from "react";
-import { Link } from "react-router";
+import { SettingsLink } from "@/components/OwnerOnly";
 import { LoadState, PageHeader } from "@/components/Layout";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import { ReloadBoundary } from "@/components/ReloadBoundary";
@@ -40,7 +40,7 @@ export function OverviewPage() {
   const header = (
     <PageHeader title="Overview" aside={<PeriodPicker value={period} onChange={setPeriod} />}>
       {shortDate(start)} to {shortDate(end)}. Spending and income follow your{" "}
-      <Link to="/settings/rules" className={link}>spending rules</Link>; pending transactions
+      <SettingsLink to="/settings/rules" className={link}>spending rules</SettingsLink>; pending transactions
       aren&apos;t counted.
     </PageHeader>
   );
@@ -50,7 +50,7 @@ export function OverviewPage() {
       <div>
         <PageHeader title="Overview" />
         <p className="border-t py-6 text-muted-ink">
-          Nothing to show yet. <Link to="/settings/banks" className={link}>Link a bank</Link> and
+          Nothing to show yet. <SettingsLink to="/settings/banks" className={link}>Link a bank</SettingsLink> and
           your cash flow, spending and balances appear here after the first sync.
         </p>
       </div>

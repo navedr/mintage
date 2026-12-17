@@ -3,8 +3,10 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoginPage, loginNote } from "./LoginPage";
 
-function renderAt(url: string, sessionOk = false) {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: sessionOk, status: sessionOk ? 200 : 401 }));
+function renderAt(url: string, sessionOk = false, google = false) {
+  vi.stubGlobal("fetch", vi.fn((path: string) => Promise.resolve(
+    path === "/admin/api/sign-in" ? { ok: true, status: 200, json: async () => ({ google }) }
+      : { ok: sessionOk, status: sessionOk ? 200 : 401 })));
   return render(
     <MemoryRouter initialEntries={[url]}>
       <Routes>
@@ -26,6 +28,17 @@ describe("LoginPage", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
     await waitFor(() => expect(fetch).toHaveBeenCalledWith("/admin/api/session", expect.anything()));
+  });
+
+  it("offers Google only when the server allows viewers", async () => {
+    const { unmount } = renderAt("/login");
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/admin/api/sign-in", expect.anything()));
+    expect(screen.queryByRole("link", { name: /google/i })).toBeNull();
+    unmount();
+    renderAt("/login", false, true);
+    expect(await screen.findByRole("link", { name: /sign in with google/i }))
+      .toHaveAttribute("href", "/admin/login/google");
+    expect(screen.getByText(/view-only access/)).toBeInTheDocument();
   });
 
   it("shows errors as alerts", () => {

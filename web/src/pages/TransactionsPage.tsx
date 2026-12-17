@@ -1,6 +1,7 @@
 import { Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { SettingsLink } from "@/components/OwnerOnly";
 import { AlertList, useAlerts, useDismissAlert } from "@/components/AlertList";
 import { LoadState, PageHeader } from "@/components/Layout";
 import { PeriodPicker } from "@/components/PeriodPicker";
@@ -125,7 +126,7 @@ export function TransactionsPage() {
   if (overview.data.accounts.length === 0) {
     body = (
       <p className="border-t py-6 text-muted-ink">
-        No accounts yet. <Link to="/settings/banks" className="text-treasury underline underline-offset-4">Add a bank</Link>{" "}
+        No accounts yet. <SettingsLink to="/settings/banks" className="text-treasury underline underline-offset-4">Add a bank</SettingsLink>{" "}
         and its transactions appear here after the first sync.
       </p>
     );

@@ -1,9 +1,12 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 
 /** Where the GitHub sign-in starts (server route; it sets the PKCE/state cookie and redirects). */
 export const GITHUB_START = "/admin/login/github";
+
+/** Where a viewer's Google sign-in starts; offered only when the server allows viewers. */
+export const GOOGLE_START = "/admin/login/google";
 
 type Note = { text: string; tone: "info" | "error" };
 
@@ -11,7 +14,7 @@ type Note = { text: string; tone: "info" | "error" };
 export function loginNote(params: URLSearchParams): Note | null {
   switch (params.get("error")) {
     case "not_allowed":
-      return { tone: "error", text: "That GitHub account can't use this Mintage. Sign in with the owner's account." };
+      return { tone: "error", text: "That account can't use this Mintage. Ask the owner for access." };
     case "cancelled":
       return { tone: "info", text: "Sign-in was cancelled. Nothing changed." };
     case "failed":
@@ -36,10 +39,22 @@ function GitHubMark() {
   );
 }
 
+function GoogleMark() {
+  return (
+    <svg viewBox="0 0 18 18" aria-hidden className="size-[1.1rem]">
+      <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z" />
+      <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.33-1.58-5.04-3.71H.96v2.33A9 9 0 0 0 9 18z" />
+      <path fill="#FBBC05" d="M3.96 10.71a5.41 5.41 0 0 1 0-3.42V4.96H.96a9 9 0 0 0 0 8.08l3-2.33z" />
+      <path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.58A9 9 0 0 0 .96 4.96l3 2.33C4.67 5.16 6.66 3.58 9 3.58z" />
+    </svg>
+  );
+}
+
 export function LoginPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const note = loginNote(params);
+  const [google, setGoogle] = useState(false);
 
   // Already signed in (e.g. an old bookmark): go straight to the Overview. Plain fetch, not the
   // api client, whose 401 handling would send us back here.
@@ -47,6 +62,10 @@ export function LoginPage() {
     let live = true;
     fetch("/admin/api/session", { credentials: "same-origin" })
       .then((r) => { if (live && r.ok) navigate("/dashboard", { replace: true }); })
+      .catch(() => undefined);
+    fetch("/admin/api/sign-in", { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body) => { if (live) setGoogle(body?.google === true); })
       .catch(() => undefined);
     return () => { live = false; };
   }, [navigate]);
@@ -76,8 +95,18 @@ export function LoginPage() {
             Sign in with GitHub
           </a>
         </Button>
+        {google && (
+          <Button asChild size="lg" variant="outline" className="mt-3 w-full gap-2.5 text-[0.95rem]">
+            <a href={GOOGLE_START}>
+              <GoogleMark />
+              Sign in with Google
+            </a>
+          </Button>
+        )}
         <p className="mt-4 text-sm text-muted-ink">
-          Only the owner&apos;s GitHub account can sign in.
+          {google
+            ? "GitHub is for the owner. Google is for people the owner has given view-only access."
+            : "Only the owner's GitHub account can sign in."}
         </p>
       </div>
     </main>

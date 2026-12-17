@@ -97,7 +97,7 @@ def register_email_api(mcp: FastMCP, deps: AdminDeps) -> None:
             return done(f"error={shown}")
 
         session = current_session(deps, request)
-        if session is None:
+        if session is None or not session.is_owner:
             return RedirectResponse("/admin/login", status_code=303)
         params = request.query_params
         with lock:

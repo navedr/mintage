@@ -5,6 +5,14 @@ import { api, errorText } from "@/lib/api";
 export const OVERVIEW_KEY = ["overview"];
 export const SETTINGS_KEY = ["settings"];
 
+export const SESSION_KEY = ["session"];
+
+/** True once the server says the owner is signed in; false for a viewer and while loading.
+ *  Only decides what to show: the server refuses a viewer's owner-only requests itself. */
+export function useIsOwner() {
+  return useQuery({ queryKey: SESSION_KEY, queryFn: api.session, staleTime: Infinity }).data?.role === "owner";
+}
+
 export function useOverview() {
   return useQuery({ queryKey: OVERVIEW_KEY, queryFn: api.overview, refetchInterval: 15_000 });
 }

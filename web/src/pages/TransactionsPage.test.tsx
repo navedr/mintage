@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "@/lib/api";
 import type { Alert, Overview, TxnRow } from "@/lib/types";
 import { TransactionsPage } from "./TransactionsPage";
@@ -50,6 +50,10 @@ function renderPage(url = "/transactions") {
     </QueryClientProvider>,
   );
 }
+
+beforeEach(() => {
+  vi.spyOn(apiModule.api, "session").mockResolvedValue({ csrf: "t", role: "owner" });
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -186,7 +190,7 @@ describe("TransactionsPage", () => {
       const items = await within(section).findAllByRole("listitem");
       expect(items).toHaveLength(7);
       expect(items[6]).toHaveTextContent("3.4× your usual at Shop 6");
-      expect(within(items[0]).getByRole("button", { name: /Looks fine.*Shop 0/ })).toBeInTheDocument();
+      expect(await within(items[0]).findByRole("button", { name: /Looks fine.*Shop 0/ })).toBeInTheDocument();
       expect(list).toHaveBeenCalledTimes(1);
       // The section comes before the transaction list.
       const txnRow = await screen.findByText("RAW 1");

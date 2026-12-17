@@ -1,4 +1,6 @@
-"""Read-only admin JSON for the Overview, Transactions and insights pages. No Plaid calls."""
+"""Read-only admin JSON for the Overview, Transactions and insights pages. No Plaid calls.
+
+These reads are what a viewer may see. All of them leave out hidden accounts."""
 
 from __future__ import annotations
 
@@ -43,7 +45,7 @@ def parse_period(request: Request) -> tuple[date, date] | JSONResponse:
 def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
     @mcp.custom_route("/admin/api/dashboard", methods=["GET"])
     async def dashboard(request: Request):
-        guard = api_guard(deps, request, mutate=False)
+        guard = api_guard(deps, request, mutate=False, viewer=True)
         if isinstance(guard, JSONResponse):
             return guard
         period = parse_period(request)
@@ -55,7 +57,7 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
 
     @mcp.custom_route("/admin/api/transactions", methods=["GET"])
     async def transactions(request: Request):
-        guard = api_guard(deps, request, mutate=False)
+        guard = api_guard(deps, request, mutate=False, viewer=True)
         if isinstance(guard, JSONResponse):
             return guard
         period = parse_period(request)
@@ -97,7 +99,7 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
 
     @mcp.custom_route("/admin/api/net-worth", methods=["GET"])
     async def net_worth(request: Request):
-        guard = api_guard(deps, request, mutate=False)
+        guard = api_guard(deps, request, mutate=False, viewer=True)
         if isinstance(guard, JSONResponse):
             return guard
         range_key = request.query_params.get("range") or "1y"
@@ -108,7 +110,7 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
 
     @mcp.custom_route("/admin/api/recurring", methods=["GET"])
     async def recurring_charges(request: Request):
-        guard = api_guard(deps, request, mutate=False)
+        guard = api_guard(deps, request, mutate=False, viewer=True)
         if isinstance(guard, JSONResponse):
             return guard
         with deps.engine.connect() as conn:
@@ -116,7 +118,7 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
 
     @mcp.custom_route("/admin/api/alerts", methods=["GET"])
     async def alert_list(request: Request):
-        guard = api_guard(deps, request, mutate=False)
+        guard = api_guard(deps, request, mutate=False, viewer=True)
         if isinstance(guard, JSONResponse):
             return guard
         include = FLAGS.get(request.query_params.get("include_dismissed", ""))
@@ -140,7 +142,7 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
 
     @mcp.custom_route("/admin/api/spending", methods=["GET"])
     async def spending_page(request: Request):
-        guard = api_guard(deps, request, mutate=False)
+        guard = api_guard(deps, request, mutate=False, viewer=True)
         if isinstance(guard, JSONResponse):
             return guard
         period = parse_period(request)
@@ -151,7 +153,7 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
 
     @mcp.custom_route("/admin/api/spending/{category}", methods=["GET"])
     async def spending_category(request: Request):
-        guard = api_guard(deps, request, mutate=False)
+        guard = api_guard(deps, request, mutate=False, viewer=True)
         if isinstance(guard, JSONResponse):
             return guard
         category = request.path_params["category"]
@@ -165,7 +167,7 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
 
     @mcp.custom_route("/admin/api/merchants/{key:path}", methods=["GET"])
     async def merchant(request: Request):
-        guard = api_guard(deps, request, mutate=False)
+        guard = api_guard(deps, request, mutate=False, viewer=True)
         if isinstance(guard, JSONResponse):
             return guard
         key = request.path_params["key"]
@@ -177,7 +179,7 @@ def register_insights_api(mcp: FastMCP, deps: AdminDeps) -> None:
 
     @mcp.custom_route("/admin/api/investments", methods=["GET"])
     async def investment_performance(request: Request):
-        guard = api_guard(deps, request, mutate=False)
+        guard = api_guard(deps, request, mutate=False, viewer=True)
         if isinstance(guard, JSONResponse):
             return guard
         period = parse_period(request)
