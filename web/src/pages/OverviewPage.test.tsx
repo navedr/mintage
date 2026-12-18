@@ -3,7 +3,8 @@ import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "@/lib/api";
-import type { Dashboard, Overview } from "@/lib/types";
+import { lastDays } from "@/lib/period";
+import type { Dashboard, Overview, TxnPage, TxnRow } from "@/lib/types";
 import { OverviewPage } from "./OverviewPage";
 
 const chart = vi.hoisted(() => ({ fail: false }));
@@ -70,7 +71,17 @@ const dashboard: Dashboard = {
   },
 };
 
-function renderPage(ov: Overview = overview, url = "/dashboard") {
+function txn(i: number): TxnRow {
+  return {
+    id: `t-${i}`, date: "2026-11-28", amount_cents: 1000 + i, currency: "USD", name: `Shop ${i}`,
+    merchant_name: null, category_primary: null, category_detailed: null, pending: i === 0,
+    account_id: "acc-1", account_name: "Checking", account_mask: "0001", institution: "Chase",
+  };
+}
+
+function renderPage(ov: Overview = overview, url = "/dashboard",
+                    recent: TxnPage = { total: 0, rows: [] }) {
+  vi.spyOn(apiModule.api, "transactions").mockResolvedValue(recent);
   vi.spyOn(apiModule.api, "overview").mockResolvedValue(ov);
   const dash = vi.spyOn(apiModule.api, "dashboard").mockResolvedValue(dashboard);
   vi.spyOn(apiModule.api, "netWorth").mockResolvedValue({
@@ -152,12 +163,29 @@ describe("OverviewPage", () => {
     expect(screen.getByText("Amounts in EUR aren't included.")).toBeInTheDocument();
   });
 
-  it("puts net worth first and worth a look right after cash flow", async () => {
+  it("leads with what changed and keeps net worth near the end", async () => {
     renderPage();
     await screen.findByRole("region", { name: "Cash flow" });
     expect(await screen.findByText("Nothing unusual in the last 30 days.")).toBeInTheDocument();
-    const names = screen.getAllByRole("region").map((r) => r.getAttribute("aria-labelledby"));
-    expect(names.slice(0, 4)).toEqual(["net-worth", "cash-flow", "worth-a-look", "spending"]);
+    expect(await screen.findByText("No transactions in the last 7 days.")).toBeInTheDocument();
+    await screen.findByRole("region", { name: /net worth/i });
+    // Panels are labelled by their heading; groups inside Balances are labelled regions too.
+    const names = screen.getAllByRole("region").map((r) => r.getAttribute("aria-labelledby"))
+      .filter((n) => n !== null);
+    expect(names).toEqual(["worth-a-look", "recent", "cash-flow", "spending", "by-account", "balances",
+                           "net-worth", "portfolio"]);
+  });
+
+  it("shows the newest ten transactions of the last 7 days, whatever the period", async () => {
+    renderPage(overview, "/dashboard?period=12m",
+               { total: 12, rows: Array.from({ length: 12 }, (_, i) => txn(i)) });
+    const recent = await screen.findByRole("region", { name: "Last 7 days" });
+    expect(await within(recent).findAllByRole("listitem")).toHaveLength(10);
+    expect(within(recent).getByText("12 transactions")).toBeInTheDocument();
+    expect(within(recent).getByText("Pending")).toBeInTheDocument();
+    expect(within(recent).queryByRole("button", { name: /Load/ })).not.toBeInTheDocument();
+    expect(within(recent).getByRole("link", { name: "See all" })).toHaveAttribute("href", "/transactions");
+    expect(apiModule.api.transactions).toHaveBeenCalledWith(expect.objectContaining(lastDays(7)));
   });
 
   it("offers a reload when a chart panel fails to load, and shows the rest", async () => {

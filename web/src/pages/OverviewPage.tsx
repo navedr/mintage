@@ -7,6 +7,7 @@ import { ReloadBoundary } from "@/components/ReloadBoundary";
 import { AccountsPanel } from "@/components/overview/AccountsPanel";
 import { BalancesPanel } from "@/components/overview/BalancesPanel";
 import { PortfolioPanel } from "@/components/overview/PortfolioPanel";
+import { RecentPanel } from "@/components/overview/RecentPanel";
 import { CurrencyNote } from "@/components/overview/shared";
 import { SpendingPanel } from "@/components/overview/SpendingPanel";
 import { WorthALookPanel } from "@/components/overview/WorthALookPanel";
@@ -74,16 +75,17 @@ export function OverviewPage() {
       {header}
       <CurrencyNote others={rest.map((c) => c.currency)} className="-mt-5 mb-8" />
       <div className="space-y-16">
-        <ReloadBoundary>
-          <Suspense fallback={<ChartLoading />}><NetWorthPanel /></Suspense>
-        </ReloadBoundary>
+        <WorthALookPanel />
+        <RecentPanel />
         <ReloadBoundary>
           <Suspense fallback={<ChartLoading />}><CashFlowPanel block={main} periodStart={start} /></Suspense>
         </ReloadBoundary>
-        <WorthALookPanel />
         <SpendingPanel block={main} period={period} />
         <AccountsPanel block={main} period={period} />
         <BalancesPanel balances={d.balances} />
+        <ReloadBoundary>
+          <Suspense fallback={<ChartLoading />}><NetWorthPanel /></Suspense>
+        </ReloadBoundary>
         <PortfolioPanel portfolio={d.portfolio} />
       </div>
     </div>

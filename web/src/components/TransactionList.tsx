@@ -59,10 +59,11 @@ function Row({ t, showAccount }: { t: TxnRow; showAccount: boolean }) {
 /**
  * The paged transaction list shared by Transactions and the merchant page: a count, the rows
  * (deduplicated across pages, newest first, pending tagged) and a "Load N more" button.
- * `empty` is shown when nothing matches the filter.
+ * `empty` is shown when nothing matches the filter. With `limit`, only the newest `limit` rows
+ * show and there is no "Load more": the caller links to the full list instead.
  */
-export function TransactionList({ filter, showAccount, empty }: {
-  filter: TxnFilter; showAccount: boolean; empty: ReactNode;
+export function TransactionList({ filter, showAccount, empty, limit }: {
+  filter: TxnFilter; showAccount: boolean; empty: ReactNode; limit?: number;
 }) {
   const { start, end, account_id = "", q = "", merchant = "", category = "", txn = "" } = filter;
   const txns = useInfiniteQuery({
@@ -95,12 +96,13 @@ export function TransactionList({ filter, showAccount, empty }: {
         {`${total.toLocaleString("en-US")} ${total === 1 ? "transaction" : "transactions"}`}
       </p>
       <ul className="divide-y border-y">
-        {rows.map((t) => <Row key={t.id} t={t} showAccount={showAccount} />)}
+        {(limit === undefined ? rows : rows.slice(0, limit)).map((t) =>
+          <Row key={t.id} t={t} showAccount={showAccount} />)}
       </ul>
-      {txns.error && (
+      {limit === undefined && txns.error && (
         <p role="alert" className="mt-3 text-seal">Couldn&apos;t load more. Try again.</p>
       )}
-      {txns.hasNextPage && (
+      {limit === undefined && txns.hasNextPage && (
         <Button variant="outline" className="mt-5" disabled={txns.isFetchingNextPage}
                 onClick={() => txns.fetchNextPage()}>
           Load {Math.min(PAGE, remaining)} more

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPeriodKey, periodRange, withPeriod } from "./period";
+import { isPeriodKey, lastDays, periodRange, withPeriod } from "./period";
 
 const today = new Date(2026, 10, 30); // Nov 30 2026, local
 
@@ -26,5 +26,15 @@ describe("withPeriod", () => {
     expect(withPeriod("/spending", "12m")).toBe("/spending?period=12m");
     expect(withPeriod("/transactions", "ytd", { category: "TRAVEL" }))
       .toBe("/transactions?category=TRAVEL&period=ytd");
+  });
+});
+
+describe("lastDays", () => {
+  it("covers seven days including today, across a month boundary", () => {
+    expect(lastDays(7, new Date(2026, 11, 3))).toEqual({ start: "2026-11-27", end: "2026-12-03" });
+  });
+
+  it("crosses a year boundary", () => {
+    expect(lastDays(7, new Date(2027, 0, 2))).toEqual({ start: "2026-12-27", end: "2027-01-02" });
   });
 });

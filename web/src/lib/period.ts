@@ -24,6 +24,15 @@ export function periodRange(key: PeriodKey, today: Date = new Date()): { start: 
   };
 }
 
+/** The last `days` days as a local-date range, today included. */
+export function lastDays(days: number, today: Date = new Date()): { start: string; end: string } {
+  const first = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (days - 1));
+  return {
+    start: iso(first.getFullYear(), first.getMonth(), first.getDate()),
+    end: iso(today.getFullYear(), today.getMonth(), today.getDate()),
+  };
+}
+
 export function isPeriodKey(v: string | null): v is PeriodKey {
   return PERIODS.some((p) => p.key === v);
 }
